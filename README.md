@@ -25,14 +25,12 @@
 
 
 
-##  Project File Structure
+## 📂 Project File Structure
 
-text
-com.example.ubifocused/
-│
-├── MainActivity.kt           # App shell, Scaffold, HorizontalPager, and Lifecycle bindings
-├── FocusViewModel.kt         # MVVM ViewModel, business logic, timer coroutines, and JSON SharedPreferences
-├── UbicomSensorEngine.kt     # Hardware sensor listener, low-pass filter, and haptic waveform generator
-├── DashboardScreen.kt        # Screen 1: Live telemetry, dynamic Portrait/Landscape layouts, and simulation test bench
-└── HistoryScreen.kt          # Screen 2: Aggregated session telemetry summary and LazyColumn history log
+* **`com.example.ubifocused/`**
+  * `MainActivity.kt` — App shell, Scaffold container, HorizontalPager navigation, and Compose lifecycle bindings.
+  * `FocusViewModel.kt` — MVVM ViewModel, business logic, session timer coroutines, and JSON SharedPreferences persistence.
+  * `UbicomSensorEngine.kt` — Hardware sensor listener, low-pass filter math, and custom haptic waveform generator.
+  * `DashboardScreen.kt` — Screen 1: Live telemetry, dynamic Portrait/Landscape layouts, and the simulation test bench.
+  * `HistoryScreen.kt` — Screen 2: Aggregated session telemetry summary and scrollable LazyColumn history log.
 
