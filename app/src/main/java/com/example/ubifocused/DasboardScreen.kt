@@ -135,7 +135,7 @@ fun ArmEngineSwitchCard(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
-            text = "Autonomous Context Engine",
+            text = "Smart Focus Mode",
             color = TextOffWhite,
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold
@@ -163,23 +163,23 @@ fun PrimaryStateCard(
 ) {
     val (titleText, subtitleText, borderColor) = when (uiState.currentState) {
         UbicomState.DISARMED -> Triple(
-            "DISARMED (IDLE)",
-            "Arm system and place phone face-down to start",
+            "Focus Detection Off",
+            "Engage smart focus mode and place phone face-down to start",
             TextMuted
         )
         UbicomState.ARMED_WAITING_FOR_DESK -> Triple(
-            "ARMED — WAITING FOR DESK",
-            "Listening for flat face-down desk posture...",
+            "Waiting for desk",
+            "Listening for face-down position...",
             Accent
         )
         UbicomState.DEEP_FOCUS_ACTIVE -> Triple(
-            "AUTONOMOUS FOCUS ACTIVE",
+            "Focus Mode Active",
             "Hidden HCI Mode: Haptic feedback enabled",
             StatusActiveGreen
         )
         UbicomState.CONTEXT_INTERRUPTED -> Triple(
-            "CONTEXT BROKEN (PAUSED)",
-            "Handset lifted! Place face-down to resume",
+            "Focus Mode Interrupted",
+            "Focus Mode: interruption detected - place face down to resume",
             StatusWarnAmber
         )
     }
@@ -235,13 +235,13 @@ fun PrimaryStateCard(
 }
 
 /**
- * Displays the three live physical hardware context streams (Posture, Proximity, Ambient Light).
+ * Displays the three live sensor readings (Device orientation,Device Proximity and Ambient Light).
  */
 @Composable
 fun SensorStreamsSection(uiState: FocusUiState) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
-            text = "LIVE HARDWARE CONTEXT STREAMS",
+            text = "LIVE SENSOR READINGS",
             color = Accent,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
@@ -253,17 +253,17 @@ fun SensorStreamsSection(uiState: FocusUiState) {
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             SensorPill(
-                label = "Posture",
+                label = "Device Orientation",
                 value = uiState.postureText,
                 modifier = Modifier.weight(1f)
             )
             SensorPill(
-                label = "Proximity",
+                label = "Device Proximity",
                 value = uiState.proximityText,
                 modifier = Modifier.weight(1f)
             )
             SensorPill(
-                label = "Ambient\n   Light",
+                label = "Ambient Light",
                 value = uiState.lightText,
                 modifier = Modifier.weight(1f)
 
@@ -331,7 +331,7 @@ fun SimulationDebugBar(
                 disabledContentColor = TextMuted
             )
         ) {
-            Text("Sim Flat", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text("Face Down", fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
         Button(
             onClick = onSimPickup,
@@ -344,7 +344,7 @@ fun SimulationDebugBar(
                 disabledContentColor = TextMuted
             )
         ) {
-            Text("Sim Lift", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text("Pick up", fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
         Button(
             onClick = onSimFinish,

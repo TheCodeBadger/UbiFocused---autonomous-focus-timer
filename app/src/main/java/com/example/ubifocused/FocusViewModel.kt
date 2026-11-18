@@ -103,8 +103,8 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { current ->
             current.copy(
                 currentState = UbicomState.DEEP_FOCUS_ACTIVE,
-                postureText = "Face-Down (Sim)",
-                proximityText = "Covered (Desk)",
+                postureText = "Face-Down (Simulated)",
+                proximityText = "Covered (On Desk)",
                 lightText = "0 lx"
             )
         }
@@ -125,8 +125,8 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { current ->
             current.copy(
                 currentState = UbicomState.CONTEXT_INTERRUPTED,
-                postureText = "In Hand (Sim)",
-                proximityText = "Uncovered (Open)",
+                postureText = "In Hand (Simulated)",
+                proximityText = "Uncovered (Flipped)",
                 lightText = "210 lx",
                 interruptionCount = current.interruptionCount + 1
             )
@@ -200,7 +200,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             triggerSummary = if (wasSimulated) {
                 "Simulated Trigger (UI Test Bench)"
             } else {
-                "Autonomous: Face-Down + Light/Posture Fusion"
+                "Autonomous Mode: Face-Down + Light/Posture Fusion"
             }
         )
 

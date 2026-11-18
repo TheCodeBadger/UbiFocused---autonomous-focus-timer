@@ -68,7 +68,7 @@ fun HistoryScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "AUTONOMOUS TELEMETRY SUMMARY",
+                        text = "Session Log",
                         color = Accent,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
@@ -87,17 +87,17 @@ fun HistoryScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SummaryMetricBox(
-                        label = "Sessions",
+                        label = "Total Sessions",
                         value = totalSessions.toString(),
                         modifier = Modifier.weight(1f)
                     )
                     SummaryMetricBox(
-                        label = "Total Focus",
+                        label = "Total Focus Time",
                         value = totalTimeFormatted,
                         modifier = Modifier.weight(1f)
                     )
                     SummaryMetricBox(
-                        label = "Interruptions",
+                        label = "Total Interruptions",
                         value = totalInterruptions.toString(),
                         modifier = Modifier.weight(1f)
                     )
@@ -116,7 +116,7 @@ fun HistoryScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "No autonomous sessions logged yet.\n\nArm the engine on Tab 1, trigger Face-Down mode, and log a session to inspect records here.",
+                    text = "No sessions logged yet.\n\nArm the engine on Tab 1, trigger Face-Down mode, and log a session to inspect records here.",
                     color = TextMuted,
                     fontSize = 14.sp,
                     textAlign = TextAlign.Center
