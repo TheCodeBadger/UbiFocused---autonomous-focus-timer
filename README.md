@@ -12,7 +12,10 @@ UbiFocused detects when your phone is placed face-down on a desk (fusing acceler
 
 | Armed & Ready (`READY`) | Active Focus (`FOCUSED`) | Interrupted (`INTERRUPTED`) |
 | :---: | :---: | :---: |
-| ![Ready armed green ring](docs/screenshots/03-ready-armed-ring.png)[cite: 11] | ![Focused active timer arc](docs/screenshots/04-focused-active-arc.png)[cite: 12] | ![Interrupted amber ring](docs/screenshots/05-interrupted-amber-ring.png)[cite: 13] |
+| ![Ready armed green ring]<img width="462" height="1000" alt="Waiting_Face_Down" src="https://github.com/user-attachments/assets/17e2d156-28e0-4083-85a7-812a9fc21331" />
+[cite: 11] | ![Focused active timer arc]
+<img width="462" height="1000" alt="Focus_and_Developer_Active" src="https://github.com/user-attachments/assets/f93e6522-8e0d-400f-a69a-94ce984e6326" />[cite: 12] | ![Interrupted amber ring]<img width="462" height="1000" alt="Interrupted" src="https://github.com/user-attachments/assets/29e250d4-0015-4ff7-9ee7-f3a7d798e72f" />
+[cite: 13] |
 | Smart Focus enabled with a breathing green ring while waiting for desk placement[cite: 11]. | Timer running (`00:04`) with progress arc, simulated desk posture (`0 lx`), and diagnostics bar[cite: 12]. | Session paused (`00:08`) with amber ring and `Interruptions: 1` after simulated pickup[cite: 13]. |
 
 | Smart Focus Off (`UNFOCUSED`) | Recorded Session History |
