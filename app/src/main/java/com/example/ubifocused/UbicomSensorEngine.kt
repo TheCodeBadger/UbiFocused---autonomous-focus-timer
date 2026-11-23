@@ -11,10 +11,10 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /**
- * Data snapshot representing fused real-time physical hardware context.
+ * Immutable snapshot representing the device's physical context at a single point in time.
+ * Passed from the hardware sensor listener to the ViewModel for state evaluation.
  */
 data class HardwareContextSnapshot(
     val postureLabel: String,
@@ -25,45 +25,34 @@ data class HardwareContextSnapshot(
 )
 
 /**
- * Ubiquitous Context & Hidden HCI Engine.
- *
- * Implements three core Ubicom principles:
- * 1. Context-Awareness: Fuses 3-axis Accelerometer posture, Proximity/Surface occlusion, and Ambient Light.
- * 2. Intelligent Decision Making: Applies a low-pass filter to eliminate sensor noise before triggering states.
- * 3. Hidden HCI: Delivers non-visual tactile waveform feedback via Android's VibrationEffect API.
+ * Core ubiquitous computing (Ubicom) hardware engine.
+ * Registers listeners for inertial and environmental sensors, applies a low-pass filter
+ * to raw accelerometer readings, and triggers tactile haptic patterns (Hidden HCI).
  */
 class UbicomSensorEngine(
     context: Context,
-    private val onContextEvaluated: (HardwareContextSnapshot) -> Unit
+    private val onContextChanged: (HardwareContextSnapshot) -> Unit
 ) : SensorEventListener {
 
-    private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    private val appContext = context.applicationContext
+    private val sensorManager = appContext.getSystemService(Context.SENSOR_SERVICE) as SensorManager
 
     private val accelerometer: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     private val proximitySensor: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY)
     private val lightSensor: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_LIGHT)
 
-    // Vibrator service for Hidden HCI tactile communication
-    private val vibrator: Vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-        manager.defaultVibrator
-    } else {
-        @Suppress("DEPRECATION")
-        context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-    }
+    // Low-pass filter state array to smooth out high-frequency hand micro-tremors
+    private val gravity = FloatArray(3)
+    private var isNearProximity = false
+    private var currentLux = 200f
 
-    // Filtered 3-axis accelerometer & environmental state variables
-    private var filteredX: Float = 0.0f
-    private var filteredY: Float = 0.0f
-    private var filteredZ: Float = 9.8f
-    private var isProximityNear: Boolean = false
-    private var currentLux: Int = 250
-
-    // Low-pass filter smoothing factor (0.75 responds snappy while smoothing table vibrations)
-    private val alpha = 0.75f
+    // Debounce counter preventing accidental state flips from brief desk vibrations
+    private var consecutiveFaceDownReadings = 0
+    private val requiredDebounceCount = 4
 
     /**
-     * Starts listening to physical hardware context streams.
+     * Registers all available hardware sensors using SENSOR_DELAY_UI.
+     * Called in MainActivity's onResume lifecycle method to conserve battery when backgrounded.
      */
     fun startListening() {
         accelerometer?.let {
@@ -78,114 +67,136 @@ class UbicomSensorEngine(
     }
 
     /**
-     * Releases hardware listeners when the UI is disposed to conserve battery.
+     * Unregisters all hardware sensor listeners and cancels any active vibration loops.
+     * Called in MainActivity's onPause lifecycle method to prevent memory leaks and battery drain.
      */
     fun stopListening() {
         sensorManager.unregisterListener(this)
+        cancelHaptics()
     }
 
+    /**
+     * Triggered whenever a registered hardware sensor reports a new measurement.
+     * Routes raw values by sensor type and invokes evaluateContext() to fuse the streams.
+     */
     override fun onSensorChanged(event: SensorEvent?) {
         event ?: return
 
         when (event.sensor.type) {
             Sensor.TYPE_ACCELEROMETER -> {
-                val rawX = event.values[0]
-                val rawY = event.values[1]
-                val rawZ = event.values[2]
-                // Exponential moving average (low-pass filter) across all 3 axes
-                filteredX = alpha * filteredX + (1 - alpha) * rawX
-                filteredY = alpha * filteredY + (1 - alpha) * rawY
-                filteredZ = alpha * filteredZ + (1 - alpha) * rawZ
+                // Exponential moving average (low-pass filter) isolating steady gravity from sudden jolts
+                val alpha = 0.8f
+                gravity[0] = alpha * gravity[0] + (1 - alpha) * event.values[0]
+                gravity[1] = alpha * gravity[1] + (1 - alpha) * event.values[1]
+                gravity[2] = alpha * gravity[2] + (1 - alpha) * event.values[2]
             }
             Sensor.TYPE_PROXIMITY -> {
-                val distanceCm = event.values[0]
                 val maxRange = proximitySensor?.maximumRange ?: 5f
-                isProximityNear = distanceCm < maxRange && distanceCm < 2.0f
+                isNearProximity = event.values[0] < maxRange
             }
             Sensor.TYPE_LIGHT -> {
-                currentLux = event.values[0].roundToInt()
+                currentLux = event.values[0]
             }
         }
 
-        evaluateFusedContext()
+        evaluateContext()
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
-        // Not required for posture fusion
+        // Accuracy changes do not require intervention for coarse posture thresholds
     }
 
     /**
-     * Fuses the three sensor streams into semantic human-readable states.
-     * Supports Samsung virtual proximity hardware by fusing 3D horizontal stability + light occlusion.
+     * Fuses filtered gravity, proximity, and ambient light readings into a unified physical state.
+     * Uses ambient light (< 15 lx) alongside Z-axis inversion (Z < -7.5 m/s^2) so devices
+     * lacking a dedicated bezel IR proximity sensor still detect flat desk placement reliably.
      */
-    private fun evaluateFusedContext() {
-        // Phone is flat face-down when Z is negative (-7.5 to -10.5) and X/Y tilt is near zero
-        val isFlatHorizontal = abs(filteredX) < 3.5f && abs(filteredY) < 3.5f
-        val isFlatFaceDown = filteredZ < -7.5f && isFlatHorizontal
-        val isFlatFaceUp = filteredZ > 7.5f && isFlatHorizontal
+    private fun evaluateContext() {
+        val x = gravity[0]
+        val y = gravity[1]
+        val z = gravity[2]
 
-        val zFormatted = String.format(Locale.UK, "Z: %.1f", filteredZ)
+        val isFlatInverted = z < -7.5f && abs(x) < 3.5f && abs(y) < 3.5f
+        val isDarkOrCovered = isNearProximity || currentLux < 15f
 
-        val postureLabel = when {
-            isFlatFaceDown -> "Face-Down\n($zFormatted)"
-            isFlatFaceUp -> "Face-Up\n($zFormatted)"
-            else -> "In Hand\n($zFormatted)"
+        if (isFlatInverted && isDarkOrCovered) {
+            consecutiveFaceDownReadings++
+        } else {
+            consecutiveFaceDownReadings = 0
         }
 
-        // On Samsung devices with virtual proximity, fuse proximity + face-down light drop
-        val isSurfaceCovered = isProximityNear || isFlatFaceDown || currentLux < 15
-        val proximityLabel = if (isSurfaceCovered) "Covered\n(Desk)" else "Uncovered\n(Open)"
-        val lightLabel = "$currentLux lx"
+        val confirmedFaceDown = consecutiveFaceDownReadings >= requiredDebounceCount
+        val confirmedPickedUp = z > -3.0f || abs(x) > 5.0f || abs(y) > 5.0f
 
-        // Multi-sensor fusion rule: Phone is confirmed face-down on desk when flat inverted
-        val faceDownConfirmed = isFlatFaceDown
+        val postureStr = when {
+            confirmedFaceDown -> "Face-Down\n(${String.format(Locale.UK, "%.1f", z)} m/s²)"
+            z > 7.5f && abs(x) < 3.5f && abs(y) < 3.5f -> "Face-Up\n(Desk)"
+            else -> "In Hand\n(Active)"
+        }
 
-        // Context is broken if user tilts or lifts the phone upright above -4.5 m/s²
-        val pickedUpConfirmed = filteredZ > -4.5f
+        val proxStr = if (isDarkOrCovered) "Covered\n(Desk)" else "Uncovered\n(Open)"
+        val lightStr = "${currentLux.toInt()} lx"
 
-        onContextEvaluated(
+        onContextChanged(
             HardwareContextSnapshot(
-                postureLabel = postureLabel,
-                proximityLabel = proximityLabel,
-                lightLabel = lightLabel,
-                isFaceDownOnDesk = faceDownConfirmed,
-                isPickedUp = pickedUpConfirmed
+                postureLabel = postureStr,
+                proximityLabel = proxStr,
+                lightLabel = lightStr,
+                isFaceDownOnDesk = confirmedFaceDown,
+                isPickedUp = confirmedPickedUp
             )
         )
     }
 
     /**
-     * Hidden HCI Feedback #1: Crisp double-pulse "Heartbeat" confirming autonomous focus start.
+     * Retrieves the platform Vibrator service safely across Android 12+ (API 31+) and older APIs.
      */
-    /**
-     * Hidden HCI Feedback #1: Crisp 2-pulse "Heartbeat" confirming autonomous focus start.
-     */
-    fun triggerFocusStartedHaptic() {
-        if (!vibrator.hasVibrator()) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            // Wait 0ms, buzz 90ms, pause 160ms, buzz 140ms
-            val timings = longArrayOf(0, 90, 160, 140)
-            val amplitudes = intArrayOf(0, 200, 0, 255)
-            vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
+    private fun getVibrator(): Vibrator? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val manager = appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            manager?.defaultVibrator
         } else {
             @Suppress("DEPRECATION")
-            vibrator.vibrate(250)
+            appContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
         }
     }
 
     /**
-     * Hidden HCI Feedback #2: Sharp 3-pulse warning buzz when handset is lifted mid-session.
+     * Plays a crisp double-pulse haptic confirmation ("heartbeat") when Deep Focus starts.
+     * Communicates autonomous state entry silently without requiring visual confirmation.
      */
-    fun triggerInterruptionWarningHaptic() {
-        if (!vibrator.hasVibrator()) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            // 3 distinct pulses separated by 150ms gaps
-            val timings = longArrayOf(0, 100, 150, 100, 150, 180)
-            val amplitudes = intArrayOf(0, 255, 0, 255, 0, 255)
-            vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
-        } else {
-            @Suppress("DEPRECATION")
-            vibrator.vibrate(400)
-        }
+    fun triggerFocusStartHaptic() {
+        val vibrator = getVibrator() ?: return
+        val timings = longArrayOf(0L, 60L, 90L, 110L)
+        val amplitudes = intArrayOf(0, 180, 0, 255)
+        vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
+    }
+
+    /**
+     * Plays a triple-pulse warning buzz when the device is lifted before the focus goal completes.
+     */
+    fun triggerInterruptionHaptic() {
+        val vibrator = getVibrator() ?: return
+        val timings = longArrayOf(0L, 80L, 60L, 80L, 60L, 140L)
+        val amplitudes = intArrayOf(0, 220, 0, 220, 0, 255)
+        vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
+    }
+
+    /**
+     * Starts a repeating gentle haptic alarm loop (repeat index = 0) when the target timer finishes.
+     * Continues pulsing until the user picks up the device or the safety timeout fires.
+     */
+    fun startCompletionAlarmHaptic() {
+        val vibrator = getVibrator() ?: return
+        val timings = longArrayOf(400L, 300L)
+        val amplitudes = intArrayOf(0, 200)
+        vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, 0))
+    }
+
+    /**
+     * Immediately stops any active haptic waveform or repeating alarm.
+     */
+    fun cancelHaptics() {
+        getVibrator()?.cancel()
     }
 }

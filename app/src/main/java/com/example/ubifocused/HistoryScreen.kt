@@ -1,11 +1,10 @@
 package com.example.ubifocused
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,38 +14,30 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
 import com.example.ubifocused.ui.theme.*
 
 /**
- * Screen 2: Autonomous Session History Log.
- * Displays aggregated ubiquitous focus metrics and a scrollable LazyColumn of recorded sessions.
+ * Secondary screen displaying persisted focus session records from the Room database
+ * alongside aggregate focus duration and interruption statistics.
  */
 @Composable
 fun HistoryScreen(
-    uiState: FocusUiState,
+    sessions: List<SessionLogEntry>,
     onClearHistory: () -> Unit
 ) {
-    val totalSessions = uiState.sessionHistory.size
-    val totalSeconds = uiState.sessionHistory.sumOf { it.durationSeconds }
-    val totalInterruptions = uiState.sessionHistory.sumOf { it.interruptions }
-
-    val totalMins = totalSeconds / 60
-    val remSecs = totalSeconds % 60
-    val totalTimeFormatted = String.format(Locale.UK, "%02dm %02ds", totalMins, remSecs)
+    val totalSeconds = sessions.sumOf { it.durationSeconds }
+    val totalMinutes = totalSeconds / 60
+    val totalInterruptions = sessions.sumOf { it.interruptions }
 
     Column(
         modifier = Modifier
@@ -54,167 +45,137 @@ fun HistoryScreen(
             .background(Background)
             .padding(16.dp)
     ) {
-        // 1. Top Aggregated Metrics Banner
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Background),
-            border = BorderStroke(1.dp, Accent)
+        // Summary Telemetry Banner
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(CardBackground)
+                .border(1.dp, Accent.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.SpaceAround,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            SummaryMetric(label = "SESSIONS", value = "${sessions.size}")
+            SummaryMetric(label = "TOTAL FOCUS", value = String.format(Locale.UK, "%dm", totalMinutes))
+            SummaryMetric(label = "INTERRUPTIONS", value = "$totalInterruptions")
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "RECORDED SESSIONS",
+                color = Accent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+            if (sessions.isNotEmpty()) {
+                TextButton(onClick = onClearHistory) {
                     Text(
-                        text = "Session Log",
-                        color = Accent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (totalSessions > 0) {
-                        TextButton(onClick = onClearHistory) {
-                            Text("Clear Log", color = TextMuted, fontSize = 11.sp)
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SummaryMetricBox(
-                        label = "Total Sessions",
-                        value = totalSessions.toString(),
-                        modifier = Modifier.weight(1f)
-                    )
-                    SummaryMetricBox(
-                        label = "Total Focus Time",
-                        value = totalTimeFormatted,
-                        modifier = Modifier.weight(1f)
-                    )
-                    SummaryMetricBox(
-                        label = "Total Interruptions",
-                        value = totalInterruptions.toString(),
-                        modifier = Modifier.weight(1f)
+                        text = "Clear Log",
+                        color = StatusWarnAmber,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // 2. Session History List or Empty State
-        if (uiState.sessionHistory.isEmpty()) {
+        if (sessions.isEmpty()) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
+                modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "No sessions logged yet.\n\nArm the engine on Tab 1, trigger Face-Down mode, and log a session to inspect records here.",
+                    text = "No focus sessions recorded yet.\nComplete a focus session or toggle Smart Focus off to log.",
                     color = TextMuted,
-                    fontSize = 14.sp,
-                    textAlign = TextAlign.Center
+                    fontSize = 13.sp
                 )
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 16.dp)
+                modifier = Modifier.fillMaxSize()
             ) {
-                items(
-                    items = uiState.sessionHistory,
-                    key = { it.id }
-                ) { session ->
-                    SessionLogCard(session = session)
+                items(sessions, key = { it.id }) { entry ->
+                    SessionHistoryCard(entry = entry)
                 }
             }
         }
     }
 }
 
+/**
+ * Displays a single aggregated statistic inside the HistoryScreen top banner.
+ */
 @Composable
-fun SummaryMetricBox(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(ButtonBackground)
-            .padding(vertical = 10.dp, horizontal = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
+private fun SummaryMetric(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = value,
             color = TextOffWhite,
-            fontSize = 15.sp,
-            fontFamily = FontFamily.Monospace,
+            fontSize = 20.sp,
             fontWeight = FontWeight.Bold
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,
-            color = ButtonText,
-            fontSize = 11.sp
+            color = TextMuted,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold
         )
     }
 }
 
+/**
+ * Renders an individual saved focus session card inside the LazyColumn.
+ */
 @Composable
-fun SessionLogCard(session: SessionLogEntry) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = CardBackground)
+private fun SessionHistoryCard(entry: SessionLogEntry) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(CardBackground)
+            .border(1.dp, TextMuted.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
+            .padding(14.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = session.timestamp,
-                    color = Accent,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = session.durationFormatted,
-                    color = StatusActiveGreen,
-                    fontSize = 16.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
             Text(
-                text = session.triggerSummary,
+                text = entry.durationFormatted,
                 color = TextOffWhite,
-                fontSize = 13.sp
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold
             )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            val interruptionColor = if (session.interruptions == 0) TextMuted else StatusWarnAmber
             Text(
-                text = "Context Interruptions: ${session.interruptions}",
-                color = interruptionColor,
-                fontSize = 12.sp,
+                text = entry.timestamp,
+                color = TextMuted,
+                fontSize = 12.sp
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = entry.triggerSummary,
+                color = Accent,
+                fontSize = 11.sp
+            )
+            Text(
+                text = "Interruptions: ${entry.interruptions}",
+                color = if (entry.interruptions == 0) StatusActiveGreen else StatusWarnAmber,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Medium
             )
         }
