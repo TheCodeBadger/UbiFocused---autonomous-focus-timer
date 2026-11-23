@@ -29,13 +29,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ubifocused.ui.theme.Accent
+import com.example.ubifocused.ui.theme.Background
+import com.example.ubifocused.ui.theme.TextMuted
+import com.example.ubifocused.ui.theme.TextOffWhite
 import kotlinx.coroutines.launch
-import com.example.ubifocused.ui.theme.*
 
-/**
- * Main entry point hosting the Jetpack Compose UI, HorizontalPager navigation,
- * and hardware sensor lifecycle bindings.
- */
+// Activity entry point that wires three pieces together:
+// 1. FocusViewModel (holds session/timer state and talks to Room)
+// 2. UbicomSensorEngine (reads physical sensors and plays vibration patterns)
+// 3. UbiFocusedAppShell (renders the top bar, tabs, and swipeable pager)
 class MainActivity : ComponentActivity() {
 
     private val viewModel: FocusViewModel by viewModels()
@@ -44,7 +47,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Initialize the hardware sensor engine and route live snapshots to the ViewModel
+        // Sensor callbacks are passed into ViewModel methods so state updates and haptics stay in sync.
         sensorEngine = UbicomSensorEngine(this) { snapshot ->
             val hapticEvent = viewModel.onHardwareContextUpdated(
                 snapshot = snapshot,
@@ -97,27 +100,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Activates hardware sensor polling when the activity enters the foreground.
-     */
+    // Start sensor listeners when the user brings the app to the foreground.
     override fun onResume() {
         super.onResume()
         sensorEngine.startListening()
     }
 
-    /**
-     * Releases hardware sensor listeners and stops vibration loops when backgrounded.
-     */
+    // Stop sensor listeners and vibration when the activity leaves the foreground.
     override fun onPause() {
         super.onPause()
         sensorEngine.stopListening()
     }
 }
 
-/**
- * Top-level Scaffold providing the brand header, two-tab navigation bar,
- * and swipeable HorizontalPager between the Live Focus Dashboard and Session History.
- */
+// Top-level UI shell hosting the header, tab strip, and HorizontalPager between
+// DashboardScreen (page 0) and HistoryScreen (page 1).
 @Composable
 fun UbiFocusedAppShell(
     uiState: FocusUiState,

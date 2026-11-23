@@ -23,13 +23,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ubifocused.ui.theme.Accent
+import com.example.ubifocused.ui.theme.Background
+import com.example.ubifocused.ui.theme.CardBackground
+import com.example.ubifocused.ui.theme.StatusActiveGreen
+import com.example.ubifocused.ui.theme.StatusWarnAmber
+import com.example.ubifocused.ui.theme.TextMuted
+import com.example.ubifocused.ui.theme.TextOffWhite
 import java.util.Locale
-import com.example.ubifocused.ui.theme.*
 
-/**
- * Secondary screen displaying persisted focus session records from the Room database
- * alongside aggregate focus duration and interruption statistics.
- */
+// Second pager page (page 1) in MainActivity.
+// Displays SessionLogEntry items mapped from FocusSessionEntity by FocusViewModel.
 @Composable
 fun HistoryScreen(
     sessions: List<SessionLogEntry>,
@@ -45,7 +49,6 @@ fun HistoryScreen(
             .background(Background)
             .padding(16.dp)
     ) {
-        // Summary Telemetry Banner
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -88,7 +91,9 @@ fun HistoryScreen(
 
         if (sessions.isEmpty()) {
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -100,7 +105,9 @@ fun HistoryScreen(
         } else {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
             ) {
                 items(sessions, key = { it.id }) { entry ->
                     SessionHistoryCard(entry = entry)
@@ -110,9 +117,6 @@ fun HistoryScreen(
     }
 }
 
-/**
- * Displays a single aggregated statistic inside the HistoryScreen top banner.
- */
 @Composable
 private fun SummaryMetric(label: String, value: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -132,9 +136,6 @@ private fun SummaryMetric(label: String, value: String) {
     }
 }
 
-/**
- * Renders an individual saved focus session card inside the LazyColumn.
- */
 @Composable
 private fun SessionHistoryCard(entry: SessionLogEntry) {
     Column(

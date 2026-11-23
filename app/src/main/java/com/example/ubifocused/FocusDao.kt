@@ -6,9 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
-/**
- * Data Access Object defining database operations on the focus_sessions table.
- */
+// Room DAO exposing reactive session history and write/clear operations to FocusViewModel.
 @Dao
 interface FocusDao {
 

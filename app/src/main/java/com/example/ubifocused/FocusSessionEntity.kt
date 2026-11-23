@@ -3,9 +3,7 @@ package com.example.ubifocused
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
-/**
- * Room database entity representing a single recorded focus session in SQLite.
- */
+// SQLite table row persisted by FocusDatabase and queried/written through FocusDao.
 @Entity(tableName = "focus_sessions")
 data class FocusSessionEntity(
     @PrimaryKey(autoGenerate = false)

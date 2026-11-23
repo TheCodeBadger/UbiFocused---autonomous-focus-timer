@@ -15,20 +15,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/**
- * Consumer-friendly states representing the user's current focus lifecycle.
- */
+// Lifecycle states driving how DashboardScreen and sensor events behave.
 enum class FocusStatus {
-    INACTIVE,       // Smart Focus Mode switch is turned off
-    READY,          // Smart Focus is on; waiting for user to place phone face-down
-    FOCUSED,        // Device is face-down on desk; focus session timer is actively running
-    INTERRUPTED,    // Device was lifted mid-session before reaching the target time
-    GOAL_REACHED    // Target focus duration completed; haptic alarm pulsing until pickup
+    INACTIVE,       // Smart Focus switch is off
+    READY,          // Smart Focus is on; waiting for the device to be placed face-down
+    FOCUSED,        // Device is face-down on a surface and the timer is running
+    INTERRUPTED,    // Device was lifted before reaching targetMinutes; timer paused
+    GOAL_REACHED    // Target duration hit; repeating alarm runs until pickup or safety timeout
 }
 
-/**
- * UI-layer representation of a completed focus session retrieved from Room.
- */
+// UI-facing session row mapped from FocusSessionEntity for HistoryScreen.
 data class SessionLogEntry(
     val id: Long,
     val timestamp: String,
@@ -38,13 +34,11 @@ data class SessionLogEntry(
     val triggerSummary: String
 )
 
-/**
- * Single source of truth holding all reactive UI state for UbiFocused.
- */
+// Reactive state observed by MainActivity and passed down to DashboardScreen and HistoryScreen.
 data class FocusUiState(
     val isSmartFocusEnabled: Boolean = false,
     val currentStatus: FocusStatus = FocusStatus.INACTIVE,
-    val targetMinutes: Int = 25, // Default 25-minute Pomodoro preset; 0 = Open stopwatch mode
+    val targetMinutes: Int = 25, // 0 means open-ended stopwatch mode
     val postureText: String = "In Hand\n(Active)",
     val proximityText: String = "Uncovered\n(Open)",
     val lightText: String = "240 lx",
@@ -53,11 +47,8 @@ data class FocusUiState(
     val sessionHistory: List<SessionLogEntry> = emptyList()
 )
 
-/**
- * MVVM ViewModel surviving configuration changes (screen rotations).
- * Coordinates timer coroutines, hardware sensor evaluations, haptic feedback events,
- * and Room database persistence.
- */
+// Holds active focus session state, runs the 1-second timer coroutine, evaluates
+// HardwareContextSnapshot updates from UbicomSensorEngine, and reads/writes via FocusDao.
 class FocusViewModel(application: Application) : AndroidViewModel(application) {
 
     private val focusDao = FocusDatabase.getDatabase(application).focusDao()
@@ -67,10 +58,12 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
 
     private var timerJob: Job? = null
     private var alarmSafetyJob: Job? = null
+
+    // When true, real sensor snapshots are ignored so manual diagnostic buttons stay predictable
+    // until Smart Focus is toggled off/on or a session is logged.
     private var isSimulationOverride: Boolean = false
 
     init {
-        // Observe Room Flow continuously so HistoryScreen updates automatically on insert/clear
         viewModelScope.launch {
             focusDao.getAllSessions().collect { entityList ->
                 val domainList = entityList.map { entity ->
@@ -88,56 +81,30 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * Updates the desired focus duration preset (e.g., 15, 25, 45 minutes, or 0 for Open mode).
-     * Only adjustable while not actively in the middle of a timed session.
-     */
     fun setTargetMinutes(minutes: Int) {
         if (_uiState.value.currentStatus == FocusStatus.FOCUSED) return
         _uiState.update { it.copy(targetMinutes = minutes) }
     }
 
-    /**
-     * Toggles Smart Focus Mode on or off.
-     * Automatically logs the session to Room if the user disengages Smart Focus Mode
-     * after accumulating any elapsed focus time.
-     */
     fun setSmartFocusEnabled(enabled: Boolean, onCancelHaptics: () -> Unit) {
         if (!enabled) {
             onCancelHaptics()
-            // Automatically record the session if the user spent time focusing before toggling off
             if (_uiState.value.elapsedSeconds > 0) {
                 saveSessionToDatabase(completionReason = "Auto-Logged on Smart Focus Off")
             }
-            stopTimer()
-            alarmSafetyJob?.cancel()
-            isSimulationOverride = false
-
-            _uiState.update { current ->
-                current.copy(
-                    isSmartFocusEnabled = false,
-                    currentStatus = FocusStatus.INACTIVE,
-                    elapsedSeconds = 0,
-                    interruptionCount = 0
-                )
-            }
+            resetSessionState(
+                nextStatus = FocusStatus.INACTIVE,
+                isSmartFocusEnabled = false
+            )
         } else {
-            isSimulationOverride = false
-            _uiState.update { current ->
-                current.copy(
-                    isSmartFocusEnabled = true,
-                    currentStatus = FocusStatus.READY,
-                    elapsedSeconds = 0,
-                    interruptionCount = 0
-                )
-            }
+            resetSessionState(
+                nextStatus = FocusStatus.READY,
+                isSmartFocusEnabled = true
+            )
         }
     }
 
-    /**
-     * Developer Test Bench helper: Simulates placing the device face-down on a desk.
-     * Returns true if the state transitioned into FOCUSED so the caller can trigger start haptics.
-     */
+    // Returns true when a new focus run starts so MainActivity can play the start haptic.
     fun simulateFaceDown(onTargetReached: () -> Unit, onSafetyTimeout: () -> Unit): Boolean {
         val current = _uiState.value
         if (!current.isSmartFocusEnabled || current.currentStatus == FocusStatus.FOCUSED) return false
@@ -155,31 +122,23 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
-    /**
-     * Developer Test Bench helper: Simulates lifting the device off the desk.
-     * If the goal was already reached, dismisses the alarm and auto-logs the completed session.
-     * Otherwise, pauses the timer and records an interruption.
-     */
+    // Returns true only when lifting the phone interrupts an active FOCUSED session.
+    // Lifting after GOAL_REACHED finishes and logs the session instead.
     fun simulatePickup(onCancelHaptics: () -> Unit): Boolean {
         val current = _uiState.value
         if (!current.isSmartFocusEnabled) return false
 
         if (current.currentStatus == FocusStatus.GOAL_REACHED) {
             onCancelHaptics()
-            alarmSafetyJob?.cancel()
-            isSimulationOverride = false
             saveSessionToDatabase(completionReason = "Goal Completed (${current.targetMinutes}m)")
-            _uiState.update {
-                it.copy(
-                    currentStatus = FocusStatus.READY,
-                    postureText = "In Hand\n(Simulated)",
-                    proximityText = "Uncovered\n(Open)",
-                    lightText = "210 lx",
-                    elapsedSeconds = 0,
-                    interruptionCount = 0
-                )
-            }
-            return false // No warning buzz needed; goal was completed cleanly
+            resetSessionState(
+                nextStatus = FocusStatus.READY,
+                isSmartFocusEnabled = true,
+                postureText = "In Hand\n(Simulated)",
+                proximityText = "Uncovered\n(Open)",
+                lightText = "210 lx"
+            )
+            return false
         }
 
         if (current.currentStatus != FocusStatus.FOCUSED) return false
@@ -198,14 +157,8 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
-    /**
-     * Evaluates real-time physical sensor snapshots from UbicomSensorEngine.
-     * Returns a haptic command code:
-     *   0 = No haptic action
-     *   1 = Trigger focus start confirmation pulse
-     *   2 = Trigger premature interruption warning buzz
-     *   3 = Dismiss completion alarm (user picked up device after goal reached)
-     */
+    // Processes live sensor snapshots from UbicomSensorEngine.
+    // Haptic return codes: 0 = none, 1 = focus started, 2 = interrupted, 3 = cancel completion alarm.
     fun onHardwareContextUpdated(
         snapshot: HardwareContextSnapshot,
         onTargetReached: () -> Unit,
@@ -224,21 +177,15 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
 
         if (!current.isSmartFocusEnabled) return 0
 
-        // Case 1: User picks up phone after target timer finished -> dismiss alarm & auto-log session
         if (snapshot.isPickedUp && current.currentStatus == FocusStatus.GOAL_REACHED) {
-            alarmSafetyJob?.cancel()
             saveSessionToDatabase(completionReason = "Goal Completed (${current.targetMinutes}m)")
-            _uiState.update {
-                it.copy(
-                    currentStatus = FocusStatus.READY,
-                    elapsedSeconds = 0,
-                    interruptionCount = 0
-                )
-            }
+            resetSessionState(
+                nextStatus = FocusStatus.READY,
+                isSmartFocusEnabled = true
+            )
             return 3
         }
 
-        // Case 2: Device placed flat face-down -> begin or resume focus session
         if (snapshot.isFaceDownOnDesk &&
             (current.currentStatus == FocusStatus.READY || current.currentStatus == FocusStatus.INTERRUPTED)
         ) {
@@ -247,7 +194,6 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             return 1
         }
 
-        // Case 3: Device lifted before target time -> pause timer & increment interruption count
         if (snapshot.isPickedUp && current.currentStatus == FocusStatus.FOCUSED) {
             stopTimer()
             _uiState.update {
@@ -262,40 +208,50 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         return 0
     }
 
-    /**
-     * Manual session logging trigger (used by Developer Diagnostics or manual finish).
-     */
     fun completeAndLogSession(onCancelHaptics: () -> Unit) {
         if (!_uiState.value.isSmartFocusEnabled && _uiState.value.elapsedSeconds == 0) return
 
         onCancelHaptics()
-        isSimulationOverride = false
-        stopTimer()
-        alarmSafetyJob?.cancel()
-
         saveSessionToDatabase(completionReason = "Manual Session Log")
 
-        _uiState.update {
-            it.copy(
-                currentStatus = if (it.isSmartFocusEnabled) FocusStatus.READY else FocusStatus.INACTIVE,
-                elapsedSeconds = 0,
-                interruptionCount = 0
-            )
-        }
+        val nextStatus = if (_uiState.value.isSmartFocusEnabled) FocusStatus.READY else FocusStatus.INACTIVE
+        resetSessionState(
+            nextStatus = nextStatus,
+            isSmartFocusEnabled = _uiState.value.isSmartFocusEnabled
+        )
     }
 
-    /**
-     * Deletes all persisted focus session records from the Room database.
-     */
     fun clearHistory() {
         viewModelScope.launch {
             focusDao.clearAllSessions()
         }
     }
 
-    /**
-     * Persists a formatted FocusSessionEntity into SQLite via Room asynchronously.
-     */
+    private fun resetSessionState(
+        nextStatus: FocusStatus,
+        isSmartFocusEnabled: Boolean,
+        postureText: String? = null,
+        proximityText: String? = null,
+        lightText: String? = null
+    ) {
+        stopTimer()
+        alarmSafetyJob?.cancel()
+        alarmSafetyJob = null
+        isSimulationOverride = false
+
+        _uiState.update { current ->
+            current.copy(
+                isSmartFocusEnabled = isSmartFocusEnabled,
+                currentStatus = nextStatus,
+                postureText = postureText ?: current.postureText,
+                proximityText = proximityText ?: current.proximityText,
+                lightText = lightText ?: current.lightText,
+                elapsedSeconds = 0,
+                interruptionCount = 0
+            )
+        }
+    }
+
     private fun saveSessionToDatabase(completionReason: String) {
         val current = _uiState.value
         val totalSecs = current.elapsedSeconds
@@ -305,7 +261,6 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         val secs = totalSecs % 60
         val formattedTime = String.format(Locale.UK, "%02dm %02ds", mins, secs)
         val timeString = SimpleDateFormat("HH:mm • dd MMM", Locale.UK).format(Date())
-
         val modeLabel = if (isSimulationOverride) "Simulated: $completionReason" else completionReason
 
         val newEntity = FocusSessionEntity(
@@ -322,11 +277,6 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * Runs a 1-second coroutine ticker while the device is face-down.
-     * Checks whether the user's selected target duration has been reached and triggers
-     * the repeating haptic alarm plus a 60-second battery safety timeout.
-     */
     private fun startTimer(onTargetReached: () -> Unit, onSafetyTimeout: () -> Unit) {
         timerJob?.cancel()
         timerJob = viewModelScope.launch {
@@ -347,7 +297,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                     stopTimer()
                     onTargetReached()
 
-                    // Safety timeout: stop vibrating automatically after 60s if user is away from desk
+                    // Cap repeating alarm vibration at 60s in case the phone is left unattended.
                     alarmSafetyJob?.cancel()
                     alarmSafetyJob = viewModelScope.launch {
                         delay(60_000L)
@@ -360,9 +310,6 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * Cancels the active 1-second focus timer coroutine.
-     */
     private fun stopTimer() {
         timerJob?.cancel()
         timerJob = null

@@ -2,9 +2,15 @@ package com.example.ubifocused
 
 import android.content.res.Configuration
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,14 +22,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -33,21 +39,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.util.Locale
 import com.example.ubifocused.ui.theme.*
+import java.util.Locale
 
-/**
- * Primary live dashboard screen.
- * Adapts automatically between a vertical single-column layout (Portrait) and a
- * side-by-side two-column layout (Landscape) without losing timer or sensor state.
- */
+// Primary focus screen (page 0 in MainActivity's HorizontalPager).
 @Composable
 fun DashboardScreen(
     uiState: FocusUiState,
@@ -60,12 +66,12 @@ fun DashboardScreen(
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    // Hidden developer diagnostics toggle unlocked by tapping the primary focus card 3 times
+    // Triple-tapping the timer dial within 1.5s reveals or hides the developer tools bar.
     var developerMenuUnlocked by remember { mutableStateOf(false) }
     var tapCount by remember { mutableIntStateOf(0) }
     var lastTapTime by remember { mutableLongStateOf(0L) }
 
-    val handleCardTripleTap: () -> Unit = {
+    val handleDialTripleTap: () -> Unit = {
         val now = System.currentTimeMillis()
         if (now - lastTapTime > 1500L) {
             tapCount = 0
@@ -84,16 +90,22 @@ fun DashboardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Background)
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            PrimaryStateCard(
-                uiState = uiState,
-                onCardClicked = handleCardTripleTap,
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight()
-            )
+                    .fillMaxHeight(),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularTimerDial(
+                    uiState = uiState,
+                    onDialClicked = handleDialTripleTap,
+                    dialSize = 210
+                )
+            }
 
             Column(
                 modifier = Modifier
@@ -101,25 +113,25 @@ fun DashboardScreen(
                     .fillMaxHeight(),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SmartFocusControlCard(
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SmartFocusBar(
                         isEnabled = uiState.isSmartFocusEnabled,
                         selectedMinutes = uiState.targetMinutes,
                         canChangeTarget = uiState.currentStatus != FocusStatus.FOCUSED,
                         onToggleChanged = onSmartFocusChanged,
                         onTargetSelected = onTargetMinutesSelected
                     )
-                    SensorTelemetryGrid(uiState = uiState)
+                    HorizontalDivider(color = TextMuted.copy(alpha = 0.16f))
+                    SensorTelemetryStrip(uiState = uiState)
                 }
 
-                AnimatedVisibility(visible = developerMenuUnlocked) {
-                    DeveloperDiagnosticsBar(
-                        uiState = uiState,
-                        onSimFaceDown = onSimFaceDown,
-                        onSimPickup = onSimPickup,
-                        onSimFinish = onSimFinish
-                    )
-                }
+                DiagnosticsSection(
+                    visible = developerMenuUnlocked,
+                    uiState = uiState,
+                    onSimFaceDown = onSimFaceDown,
+                    onSimPickup = onSimPickup,
+                    onSimFinish = onSimFinish
+                )
             }
         }
     } else {
@@ -127,27 +139,35 @@ fun DashboardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Background)
-                .padding(16.dp),
+                .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                SmartFocusControlCard(
-                    isEnabled = uiState.isSmartFocusEnabled,
-                    selectedMinutes = uiState.targetMinutes,
-                    canChangeTarget = uiState.currentStatus != FocusStatus.FOCUSED,
-                    onToggleChanged = onSmartFocusChanged,
-                    onTargetSelected = onTargetMinutesSelected
-                )
-                PrimaryStateCard(
+            SmartFocusBar(
+                isEnabled = uiState.isSmartFocusEnabled,
+                selectedMinutes = uiState.targetMinutes,
+                canChangeTarget = uiState.currentStatus != FocusStatus.FOCUSED,
+                onToggleChanged = onSmartFocusChanged,
+                onTargetSelected = onTargetMinutesSelected
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularTimerDial(
                     uiState = uiState,
-                    onCardClicked = handleCardTripleTap,
-                    modifier = Modifier.fillMaxWidth()
+                    onDialClicked = handleDialTripleTap,
+                    dialSize = 248
                 )
-                SensorTelemetryGrid(uiState = uiState)
             }
 
-            AnimatedVisibility(visible = developerMenuUnlocked) {
-                DeveloperDiagnosticsBar(
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                HorizontalDivider(color = TextMuted.copy(alpha = 0.16f))
+                SensorTelemetryStrip(uiState = uiState)
+                DiagnosticsSection(
+                    visible = developerMenuUnlocked,
                     uiState = uiState,
                     onSimFaceDown = onSimFaceDown,
                     onSimPickup = onSimPickup,
@@ -158,32 +178,41 @@ fun DashboardScreen(
     }
 }
 
-/**
- * Top control card combining the Smart Focus Mode toggle switch and target duration chips.
- * Turning the switch off automatically records any elapsed session into Room.
- */
 @Composable
-fun SmartFocusControlCard(
+private fun DiagnosticsSection(
+    visible: Boolean,
+    uiState: FocusUiState,
+    onSimFaceDown: () -> Unit,
+    onSimPickup: () -> Unit,
+    onSimFinish: () -> Unit
+) {
+    AnimatedVisibility(visible = visible) {
+        DeveloperDiagnosticsBar(
+            uiState = uiState,
+            onSimFaceDown = onSimFaceDown,
+            onSimPickup = onSimPickup,
+            onSimFinish = onSimFinish
+        )
+    }
+}
+
+@Composable
+fun SmartFocusBar(
     isEnabled: Boolean,
     selectedMinutes: Int,
     canChangeTarget: Boolean,
     onToggleChanged: (Boolean) -> Unit,
     onTargetSelected: (Int) -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(CardBackground)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    val presets = listOf(15 to "15m", 25 to "25m", 45 to "45m", 0 to "Open")
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = "Smart Focus Mode",
                     color = TextOffWhite,
@@ -191,7 +220,7 @@ fun SmartFocusControlCard(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = if (isEnabled) "Turn off to finish & log session" else "Autonomous desk detection & haptics",
+                    text = if (isEnabled) "Turn off to finish & log session" else "Face-down desk detection & haptics",
                     color = TextMuted,
                     fontSize = 11.sp
                 )
@@ -203,38 +232,36 @@ fun SmartFocusControlCard(
                     checkedThumbColor = ButtonText,
                     checkedTrackColor = Accent,
                     uncheckedThumbColor = TextMuted,
-                    uncheckedTrackColor = Background
+                    uncheckedTrackColor = CardBackground
                 )
             )
         }
 
-        // Target timer preset selector row
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            val presets = listOf(15 to "15m", 25 to "25m", 45 to "45m", 0 to "Open")
             presets.forEach { (mins, label) ->
                 val isSelected = selectedMinutes == mins
-                Box(
+                Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isSelected) Accent else Background)
-                        .border(
-                            width = 1.dp,
-                            color = if (isSelected) Accent else TextMuted.copy(alpha = 0.25f),
-                            shape = RoundedCornerShape(8.dp)
-                        )
                         .clickable(enabled = canChangeTarget) { onTargetSelected(mins) }
-                        .padding(vertical = 6.dp),
-                    contentAlignment = Alignment.Center
+                        .padding(top = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
                         text = label,
-                        color = if (isSelected) ButtonText else TextMuted,
+                        color = if (isSelected) Accent else TextMuted,
                         fontSize = 12.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .background(if (isSelected) Accent else Color.Transparent)
                     )
                 }
             }
@@ -242,126 +269,209 @@ fun SmartFocusControlCard(
     }
 }
 
-/**
- * Central hero card displaying the active focus state, live timer, and interruption count.
- * Triple-tapping this card reveals or hides the Developer Diagnostics bar.
- */
+// Circular timer dial:
+// - READY: full ring breathes softly in green to show the app is armed and waiting for desk placement.
+// - FOCUSED: progress arc fills toward targetMinutes (or stays full in Open mode).
+// - INTERRUPTED: full ring breathes in amber until placed back face-down.
 @Composable
-fun PrimaryStateCard(
+fun CircularTimerDial(
     uiState: FocusUiState,
-    onCardClicked: () -> Unit,
-    modifier: Modifier = Modifier
+    onDialClicked: () -> Unit,
+    dialSize: Int
 ) {
-    val (titleText, subtitleText, borderColor) = when (uiState.currentStatus) {
+    val (statusLabel, hintText, activeColor) = when (uiState.currentStatus) {
         FocusStatus.INACTIVE -> Triple(
             "UNFOCUSED",
-            "Enable Smart Focus and place phone face-down",
+            "Enable Smart Focus & place face-down",
             TextMuted
         )
         FocusStatus.READY -> Triple(
-            "READY TO FOCUS",
-            "Place phone face-down on desk to begin",
-            Accent
+            "READY",
+            "Armed • Place phone face-down on desk",
+            StatusActiveGreen
         )
         FocusStatus.FOCUSED -> Triple(
             "FOCUSED",
-            if (uiState.targetMinutes > 0) "Target: ${uiState.targetMinutes} mins • Haptics active"
-            else "Open session • Haptics active",
+            if (uiState.targetMinutes > 0) "Target ${uiState.targetMinutes}m" else "Open session",
             StatusActiveGreen
         )
         FocusStatus.INTERRUPTED -> Triple(
             "INTERRUPTED",
-            "Device lifted! Place face-down to resume",
+            "Lifted early • Place face-down to resume",
             StatusWarnAmber
         )
         FocusStatus.GOAL_REACHED -> Triple(
             "GOAL REACHED",
-            "Lift device to stop vibration & log session",
+            "Lift device to stop haptics & log",
             Accent
         )
     }
+
+    val isPulsingFullRing = uiState.currentStatus == FocusStatus.READY ||
+            uiState.currentStatus == FocusStatus.INTERRUPTED
+
+    val pulseTransition = rememberInfiniteTransition(label = "ringPulseTransition")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1100, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "ringPulseAlpha"
+    )
+
+    val targetSeconds = uiState.targetMinutes * 60
+    val progressSweepTarget = when (uiState.currentStatus) {
+        FocusStatus.READY, FocusStatus.INTERRUPTED -> 0f
+        FocusStatus.GOAL_REACHED -> 360f
+        FocusStatus.FOCUSED -> {
+            if (targetSeconds > 0) {
+                ((uiState.elapsedSeconds.toFloat() / targetSeconds.toFloat()).coerceIn(0f, 1f)) * 360f
+            } else {
+                360f
+            }
+        }
+        FocusStatus.INACTIVE -> {
+            if (targetSeconds > 0) {
+                ((uiState.elapsedSeconds.toFloat() / targetSeconds.toFloat()).coerceIn(0f, 1f)) * 360f
+            } else {
+                0f
+            }
+        }
+    }
+
+    val animatedSweep by animateFloatAsState(
+        targetValue = progressSweepTarget,
+        animationSpec = tween(durationMillis = 300),
+        label = "timerArcSweep"
+    )
 
     val minutes = uiState.elapsedSeconds / 60
     val seconds = uiState.elapsedSeconds % 60
     val timeFormatted = String.format(Locale.UK, "%02d:%02d", minutes, seconds)
 
-    Card(
-        modifier = modifier.clickable { onCardClicked() },
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = CardBackground),
-        border = BorderStroke(1.5.dp, borderColor)
+    Box(
+        modifier = Modifier
+            .size(dialSize.dp)
+            .clickable { onDialClicked() },
+        contentAlignment = Alignment.Center
     ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokeWidth = 8.dp.toPx()
+            val inset = strokeWidth / 2f
+            val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
+            val topLeft = Offset(inset, inset)
+
+            drawCircle(
+                color = CardBackground.copy(alpha = 0.55f),
+                radius = (size.minDimension - strokeWidth) / 2f
+            )
+
+            // Base ring track: pulses across the full circle when READY or INTERRUPTED,
+            // otherwise stays a quiet neutral track behind the progress arc.
+            val baseTrackColor = if (isPulsingFullRing) {
+                activeColor.copy(alpha = pulseAlpha)
+            } else {
+                TextMuted.copy(alpha = 0.18f)
+            }
+
+            drawArc(
+                color = baseTrackColor,
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokeWidth)
+            )
+
+            // Foreground progress arc fills clockwise from 12 o'clock while focusing.
+            if (!isPulsingFullRing && animatedSweep > 0f) {
+                drawArc(
+                    color = activeColor,
+                    startAngle = -90f,
+                    sweepAngle = animatedSweep,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                )
+            }
+        }
+
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            modifier = Modifier.padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = titleText,
-                color = borderColor,
-                fontSize = 18.sp,
+                text = statusLabel,
+                color = activeColor,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
+                letterSpacing = 1.sp
             )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = subtitleText,
-                color = TextMuted,
-                fontSize = 12.sp,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = timeFormatted,
                 color = TextOffWhite,
-                fontSize = 48.sp,
+                fontSize = 40.sp,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold
             )
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = hintText,
+                color = TextMuted,
+                fontSize = 11.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 2
+            )
+            Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = "Interruptions: ${uiState.interruptionCount}",
                 color = TextMuted,
-                fontSize = 13.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Medium
             )
         }
     }
 }
 
-/**
- * Displays the three live physical context streams side-by-side.
- * Every card enforces an identical fixed height so layout geometry never shifts
- * when sensor labels wrap between one and two lines.
- */
 @Composable
-fun SensorTelemetryGrid(uiState: FocusUiState) {
-    Column(modifier = Modifier.fillMaxWidth()) {
+fun SensorTelemetryStrip(uiState: FocusUiState) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = "LIVE SENSOR TELEMETRY",
+            text = "LIVE SENSORS",
             color = Accent,
-            fontSize = 11.sp,
+            fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(bottom = 8.dp)
+            letterSpacing = 0.8.sp
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            SensorCard(
-                label = "Desk Orientation",
+            TelemetryColumn(
+                label = "Orientation",
                 value = uiState.postureText,
                 modifier = Modifier.weight(1f)
             )
-            SensorCard(
-                label = "Surface Occlusion",
+            VerticalDivider(
+                modifier = Modifier.height(38.dp),
+                color = TextMuted.copy(alpha = 0.16f)
+            )
+            TelemetryColumn(
+                label = "Proximity",
                 value = uiState.proximityText,
                 modifier = Modifier.weight(1f)
             )
-            SensorCard(
-                label = "Ambient Light",
+            VerticalDivider(
+                modifier = Modifier.height(38.dp),
+                color = TextMuted.copy(alpha = 0.16f)
+            )
+            TelemetryColumn(
+                label = "Light",
                 value = uiState.lightText,
                 modifier = Modifier.weight(1f)
             )
@@ -369,49 +479,35 @@ fun SensorTelemetryGrid(uiState: FocusUiState) {
     }
 }
 
-/**
- * Individual fixed-size sensor telemetry card with centered multi-line text alignment.
- */
 @Composable
-fun SensorCard(
+private fun TelemetryColumn(
     label: String,
     value: String,
     modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = modifier
-            .height(82.dp) // Fixed uniform height across all three cards
-            .clip(RoundedCornerShape(12.dp))
-            .background(CardBackground)
-            .border(1.dp, TextMuted.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
-            .padding(vertical = 10.dp, horizontal = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        modifier = modifier.padding(horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             text = label,
             color = TextMuted,
             fontSize = 10.sp,
-            textAlign = TextAlign.Center,
             maxLines = 1
         )
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = value,
             color = TextOffWhite,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
-            lineHeight = 15.sp,
+            lineHeight = 14.sp,
             maxLines = 2
         )
     }
 }
 
-/**
- * Hidden developer test bench allowing manual simulation of physical desk states
- * without moving the device. Unlocked via triple-tapping the primary status card.
- */
 @Composable
 fun DeveloperDiagnosticsBar(
     uiState: FocusUiState,
@@ -419,70 +515,62 @@ fun DeveloperDiagnosticsBar(
     onSimPickup: () -> Unit,
     onSimFinish: () -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
-            text = "DEVELOPER DIAGNOSTICS",
+            text = "DIAGNOSTICS",
             color = StatusWarnAmber,
             fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(bottom = 4.dp)
+            fontWeight = FontWeight.Bold
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Button(
+            DiagnosticButton(
+                text = "Sim Flat",
+                enabled = uiState.isSmartFocusEnabled,
                 onClick = onSimFaceDown,
+                modifier = Modifier.weight(1f)
+            )
+            DiagnosticButton(
+                text = "Sim Lift",
                 enabled = uiState.isSmartFocusEnabled,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ButtonBackground,
-                    contentColor = ButtonText,
-                    disabledContainerColor = CardBackground,
-                    disabledContentColor = TextMuted
-                )
-            ) {
-                Text("Sim Flat", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            }
-            Button(
                 onClick = onSimPickup,
+                modifier = Modifier.weight(1f)
+            )
+            DiagnosticButton(
+                text = "Log Session",
                 enabled = uiState.isSmartFocusEnabled,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ButtonBackground,
-                    contentColor = ButtonText,
-                    disabledContainerColor = CardBackground,
-                    disabledContentColor = TextMuted
-                )
-            ) {
-                Text("Sim Lift", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            }
-            Button(
                 onClick = onSimFinish,
-                enabled = uiState.isSmartFocusEnabled,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ButtonBackground,
-                    contentColor = ButtonText,
-                    disabledContainerColor = CardBackground,
-                    disabledContentColor = TextMuted
-                )
-            ) {
-                Text(
-                    text = "Log\nSession",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
-                    lineHeight = 13.sp,
-                    maxLines = 2
-                )
-            }
+                modifier = Modifier.weight(1f)
+            )
         }
+    }
+}
+
+@Composable
+private fun DiagnosticButton(
+    text: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(40.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = ButtonBackground,
+            contentColor = ButtonText,
+            disabledContainerColor = CardBackground,
+            disabledContentColor = TextMuted
+        )
+    ) {
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
     }
 }
