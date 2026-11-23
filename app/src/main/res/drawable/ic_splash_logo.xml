@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle Amber Focus Ring -->
+    <path
+        android:pathData="M54,24 A30,30 0 1,1 53.9,24 Z"
+        android:strokeColor="#F19A0B"
+        android:strokeWidth="4"
+        android:fillColor="#00000000" />
+    <!-- Central Focus Core Dot -->
+    <path
+        android:pathData="M54,46 A8,8 0 1,1 53.9,46 Z"
+        android:fillColor="#FAF8F5" />
+</vector>

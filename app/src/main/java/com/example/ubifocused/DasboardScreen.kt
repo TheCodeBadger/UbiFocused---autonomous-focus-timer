@@ -1,9 +1,19 @@
 package com.example.ubifocused
 
 import android.content.res.Configuration
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,38 +22,43 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import java.util.Locale
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ubifocused.ui.theme.*
-import androidx.compose.material3.Button
-import androidx.compose.ui.text.style.TextAlign
+import java.util.Locale
 
-
-
-/**
- * Screen 1: Live Context Dashboard.
- * Dynamically adapts its layout between Portrait (Single-Column) and Landscape (Two-Column)
- */
+// Primary focus screen (page 0 in MainActivity's HorizontalPager).
 @Composable
 fun DashboardScreen(
     uiState: FocusUiState,
-    onArmChanged: (Boolean) -> Unit,
+    onSmartFocusChanged: (Boolean) -> Unit,
+    onTargetMinutesSelected: (Int) -> Unit,
     onSimFaceDown: () -> Unit,
     onSimPickup: () -> Unit,
     onSimFinish: () -> Unit
@@ -51,21 +66,46 @@ fun DashboardScreen(
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
+    // Triple-tapping the timer dial within 1.5s reveals or hides the developer tools bar.
+    var developerMenuUnlocked by remember { mutableStateOf(false) }
+    var tapCount by remember { mutableIntStateOf(0) }
+    var lastTapTime by remember { mutableLongStateOf(0L) }
+
+    val handleDialTripleTap: () -> Unit = {
+        val now = System.currentTimeMillis()
+        if (now - lastTapTime > 1500L) {
+            tapCount = 0
+        }
+        lastTapTime = now
+        tapCount++
+
+        if (tapCount >= 3) {
+            developerMenuUnlocked = !developerMenuUnlocked
+            tapCount = 0
+        }
+    }
+
     if (isLandscape) {
-        // LANDSCAPE LAYOUT: 2-Column split (Left: Primary State Card | Right: Controls & Sensors)
         Row(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Background)
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            PrimaryStateCard(
-                uiState = uiState,
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight()
-            )
+                    .fillMaxHeight(),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularTimerDial(
+                    uiState = uiState,
+                    onDialClicked = handleDialTripleTap,
+                    dialSize = 210
+                )
+            }
 
             Column(
                 modifier = Modifier
@@ -73,12 +113,20 @@ fun DashboardScreen(
                     .fillMaxHeight(),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                ArmEngineSwitchCard(
-                    isArmed = uiState.isArmed,
-                    onArmChanged = onArmChanged
-                )
-                SensorStreamsSection(uiState = uiState)
-                SimulationDebugBar(
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SmartFocusBar(
+                        isEnabled = uiState.isSmartFocusEnabled,
+                        selectedMinutes = uiState.targetMinutes,
+                        canChangeTarget = uiState.currentStatus != FocusStatus.FOCUSED,
+                        onToggleChanged = onSmartFocusChanged,
+                        onTargetSelected = onTargetMinutesSelected
+                    )
+                    HorizontalDivider(color = TextMuted.copy(alpha = 0.16f))
+                    SensorTelemetryStrip(uiState = uiState)
+                }
+
+                DiagnosticsSection(
+                    visible = developerMenuUnlocked,
                     uiState = uiState,
                     onSimFaceDown = onSimFaceDown,
                     onSimPickup = onSimPickup,
@@ -87,277 +135,442 @@ fun DashboardScreen(
             }
         }
     } else {
-        // PORTRAIT LAYOUT: Vertical stack
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Background)
-                .padding(16.dp),
+                .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                ArmEngineSwitchCard(
-                    isArmed = uiState.isArmed,
-                    onArmChanged = onArmChanged
-                )
-                PrimaryStateCard(
+            SmartFocusBar(
+                isEnabled = uiState.isSmartFocusEnabled,
+                selectedMinutes = uiState.targetMinutes,
+                canChangeTarget = uiState.currentStatus != FocusStatus.FOCUSED,
+                onToggleChanged = onSmartFocusChanged,
+                onTargetSelected = onTargetMinutesSelected
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularTimerDial(
                     uiState = uiState,
-                    modifier = Modifier.fillMaxWidth()
+                    onDialClicked = handleDialTripleTap,
+                    dialSize = 248
                 )
-                SensorStreamsSection(uiState = uiState)
             }
 
-            SimulationDebugBar(
-                uiState = uiState,
-                onSimFaceDown = onSimFaceDown,
-                onSimPickup = onSimPickup,
-                onSimFinish = onSimFinish
-            )
-        }
-    }
-}
-
-/**
- * Top toggle switch allowing the user to arm or disarm UbiFocused mode.
- */
-@Composable
-fun ArmEngineSwitchCard(
-    isArmed: Boolean,
-    onArmChanged: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(CardBackground)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = "Autonomous Context Engine",
-            color = TextOffWhite,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        Switch(
-            checked = isArmed,
-            onCheckedChange = onArmChanged,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Background,
-                checkedTrackColor = Accent,
-                uncheckedThumbColor = TextMuted,
-                uncheckedTrackColor = ButtonBackground
-            )
-        )
-    }
-}
-
-/**
- * Hero card displaying the current autonomous decision state, session timer, and interruption tally.
- */
-@Composable
-fun PrimaryStateCard(
-    uiState: FocusUiState,
-    modifier: Modifier = Modifier
-) {
-    val (titleText, subtitleText, borderColor) = when (uiState.currentState) {
-        UbicomState.DISARMED -> Triple(
-            "DISARMED (IDLE)",
-            "Arm system and place phone face-down to start",
-            TextMuted
-        )
-        UbicomState.ARMED_WAITING_FOR_DESK -> Triple(
-            "ARMED — WAITING FOR DESK",
-            "Listening for flat face-down desk posture...",
-            Accent
-        )
-        UbicomState.DEEP_FOCUS_ACTIVE -> Triple(
-            "AUTONOMOUS FOCUS ACTIVE",
-            "Hidden HCI Mode: Haptic feedback enabled",
-            StatusActiveGreen
-        )
-        UbicomState.CONTEXT_INTERRUPTED -> Triple(
-            "CONTEXT BROKEN (PAUSED)",
-            "Handset lifted! Place face-down to resume",
-            StatusWarnAmber
-        )
-    }
-
-    // Format elapsed seconds as MM:SS
-    val minutes = uiState.elapsedSeconds / 60
-    val seconds = uiState.elapsedSeconds % 60
-    val timeFormatted = String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds)
-
-    Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = CardBackground),
-        border = BorderStroke(2.dp, borderColor)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Text(
-                text = titleText,
-                color = borderColor,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = subtitleText,
-                color = TextMuted,
-                fontSize = 13.sp,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = timeFormatted,
-                color = TextOffWhite,
-                fontSize = 44.sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Context Interruptions: ${uiState.interruptionCount}",
-                color = TextMuted,
-                fontSize = 14.sp
-            )
-        }
-    }
-}
-
-/**
- * Displays the three live physical hardware context streams (Posture, Proximity, Ambient Light).
- */
-@Composable
-fun SensorStreamsSection(uiState: FocusUiState) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = "LIVE HARDWARE CONTEXT STREAMS",
-            color = Accent,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(bottom = 8.dp)
-
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            SensorPill(
-                label = "Posture",
-                value = uiState.postureText,
-                modifier = Modifier.weight(1f)
-            )
-            SensorPill(
-                label = "Proximity",
-                value = uiState.proximityText,
-                modifier = Modifier.weight(1f)
-            )
-            SensorPill(
-                label = "Ambient\n   Light",
-                value = uiState.lightText,
-                modifier = Modifier.weight(1f)
-
-            )
-
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                HorizontalDivider(color = TextMuted.copy(alpha = 0.16f))
+                SensorTelemetryStrip(uiState = uiState)
+                DiagnosticsSection(
+                    visible = developerMenuUnlocked,
+                    uiState = uiState,
+                    onSimFaceDown = onSimFaceDown,
+                    onSimPickup = onSimPickup,
+                    onSimFinish = onSimFinish
+                )
+            }
         }
     }
 }
 
 @Composable
-fun SensorPill(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(ButtonBackground)
-            .padding(vertical = 12.dp, horizontal = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = label,
-            color = ButtonText,
-            fontSize = 11.sp
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = value,
-            color = TextOffWhite,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center
-        )
-    }
-}
-
-/**
- * Temporary Simulation Controls so we can verify UI state transitions before wiring hardware sensors.
- */
-/**
- * Simulation Controls styled with ButtonBackground and ButtonText tokens.
- * Automatically disables when the autonomous engine is disarmed.
- */
-@Composable
-fun SimulationDebugBar(
+private fun DiagnosticsSection(
+    visible: Boolean,
     uiState: FocusUiState,
     onSimFaceDown: () -> Unit,
     onSimPickup: () -> Unit,
     onSimFinish: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    AnimatedVisibility(visible = visible) {
+        DeveloperDiagnosticsBar(
+            uiState = uiState,
+            onSimFaceDown = onSimFaceDown,
+            onSimPickup = onSimPickup,
+            onSimFinish = onSimFinish
+        )
+    }
+}
+
+@Composable
+fun SmartFocusBar(
+    isEnabled: Boolean,
+    selectedMinutes: Int,
+    canChangeTarget: Boolean,
+    onToggleChanged: (Boolean) -> Unit,
+    onTargetSelected: (Int) -> Unit
+) {
+    val presets = listOf(15 to "15m", 25 to "25m", 45 to "45m", 0 to "Open")
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = "Smart Focus Mode",
+                    color = TextOffWhite,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = if (isEnabled) "Turn off to finish & log session" else "Face-down desk detection & haptics",
+                    color = TextMuted,
+                    fontSize = 11.sp
+                )
+            }
+            Switch(
+                checked = isEnabled,
+                onCheckedChange = onToggleChanged,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = ButtonText,
+                    checkedTrackColor = Accent,
+                    uncheckedThumbColor = TextMuted,
+                    uncheckedTrackColor = CardBackground
+                )
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            presets.forEach { (mins, label) ->
+                val isSelected = selectedMinutes == mins
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(enabled = canChangeTarget) { onTargetSelected(mins) }
+                        .padding(top = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = label,
+                        color = if (isSelected) Accent else TextMuted,
+                        fontSize = 12.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .background(if (isSelected) Accent else Color.Transparent)
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Circular timer dial:
+// - READY: full ring breathes softly in green to show the app is armed and waiting for desk placement.
+// - FOCUSED: progress arc fills toward targetMinutes (or stays full in Open mode).
+// - INTERRUPTED: full ring breathes in amber until placed back face-down.
+@Composable
+fun CircularTimerDial(
+    uiState: FocusUiState,
+    onDialClicked: () -> Unit,
+    dialSize: Int
+) {
+    val (statusLabel, hintText, activeColor) = when (uiState.currentStatus) {
+        FocusStatus.INACTIVE -> Triple(
+            "UNFOCUSED",
+            "Enable Smart Focus & place face-down",
+            TextMuted
+        )
+        FocusStatus.READY -> Triple(
+            "READY",
+            "Armed • Place phone face-down on desk",
+            StatusActiveGreen
+        )
+        FocusStatus.FOCUSED -> Triple(
+            "FOCUSED",
+            if (uiState.targetMinutes > 0) "Target ${uiState.targetMinutes}m" else "Open session",
+            StatusActiveGreen
+        )
+        FocusStatus.INTERRUPTED -> Triple(
+            "INTERRUPTED",
+            "Lifted early • Place face-down to resume",
+            StatusWarnAmber
+        )
+        FocusStatus.GOAL_REACHED -> Triple(
+            "GOAL REACHED",
+            "Lift device to stop haptics & log",
+            Accent
+        )
+    }
+
+    val isPulsingFullRing = uiState.currentStatus == FocusStatus.READY ||
+            uiState.currentStatus == FocusStatus.INTERRUPTED
+
+    val pulseTransition = rememberInfiniteTransition(label = "ringPulseTransition")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1100, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "ringPulseAlpha"
+    )
+
+    val targetSeconds = uiState.targetMinutes * 60
+    val progressSweepTarget = when (uiState.currentStatus) {
+        FocusStatus.READY, FocusStatus.INTERRUPTED -> 0f
+        FocusStatus.GOAL_REACHED -> 360f
+        FocusStatus.FOCUSED -> {
+            if (targetSeconds > 0) {
+                ((uiState.elapsedSeconds.toFloat() / targetSeconds.toFloat()).coerceIn(0f, 1f)) * 360f
+            } else {
+                360f
+            }
+        }
+        FocusStatus.INACTIVE -> {
+            if (targetSeconds > 0) {
+                ((uiState.elapsedSeconds.toFloat() / targetSeconds.toFloat()).coerceIn(0f, 1f)) * 360f
+            } else {
+                0f
+            }
+        }
+    }
+
+    val animatedSweep by animateFloatAsState(
+        targetValue = progressSweepTarget,
+        animationSpec = tween(durationMillis = 300),
+        label = "timerArcSweep"
+    )
+
+    val minutes = uiState.elapsedSeconds / 60
+    val seconds = uiState.elapsedSeconds % 60
+    val timeFormatted = String.format(Locale.UK, "%02d:%02d", minutes, seconds)
+
+    Box(
+        modifier = Modifier
+            .size(dialSize.dp)
+            .clickable { onDialClicked() },
+        contentAlignment = Alignment.Center
     ) {
-        Button(
-            onClick = onSimFaceDown,
-            enabled = uiState.isArmed,
-            modifier = Modifier.weight(1f), // <-- Ensure weight(1f) is on ALL THREE buttons
-            colors = ButtonDefaults.buttonColors(
-                containerColor = ButtonBackground,
-                contentColor = ButtonText,
-                disabledContainerColor = CardBackground,
-                disabledContentColor = TextMuted
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokeWidth = 8.dp.toPx()
+            val inset = strokeWidth / 2f
+            val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
+            val topLeft = Offset(inset, inset)
+
+            drawCircle(
+                color = CardBackground.copy(alpha = 0.55f),
+                radius = (size.minDimension - strokeWidth) / 2f
             )
-        ) {
-            Text("Sim Flat", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        }
-        Button(
-            onClick = onSimPickup,
-            enabled = uiState.isArmed,
-            modifier = Modifier.weight(1f), // <-- Ensure weight(1f) is on ALL THREE buttons
-            colors = ButtonDefaults.buttonColors(
-                containerColor = ButtonBackground,
-                contentColor = ButtonText,
-                disabledContainerColor = CardBackground,
-                disabledContentColor = TextMuted
+
+            // Base ring track: pulses across the full circle when READY or INTERRUPTED,
+            // otherwise stays a quiet neutral track behind the progress arc.
+            val baseTrackColor = if (isPulsingFullRing) {
+                activeColor.copy(alpha = pulseAlpha)
+            } else {
+                TextMuted.copy(alpha = 0.18f)
+            }
+
+            drawArc(
+                color = baseTrackColor,
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokeWidth)
             )
-        ) {
-            Text("Sim Lift", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+
+            // Foreground progress arc fills clockwise from 12 o'clock while focusing.
+            if (!isPulsingFullRing && animatedSweep > 0f) {
+                drawArc(
+                    color = activeColor,
+                    startAngle = -90f,
+                    sweepAngle = animatedSweep,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                )
+            }
         }
-        Button(
-            onClick = onSimFinish,
-            enabled = uiState.isArmed,
-            modifier = Modifier.weight(1f), // <-- Ensure weight(1f) is on ALL THREE buttons
-            colors = ButtonDefaults.buttonColors(
-                containerColor = ButtonBackground,
-                contentColor = ButtonText,
-                disabledContainerColor = CardBackground,
-                disabledContentColor = TextMuted
+
+        Column(
+            modifier = Modifier.padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = statusLabel,
+                color = activeColor,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp
             )
-        ) {
-            Text("Log Session", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = timeFormatted,
+                color = TextOffWhite,
+                fontSize = 40.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = hintText,
+                color = TextMuted,
+                fontSize = 11.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 2
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Interruptions: ${uiState.interruptionCount}",
+                color = TextMuted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium
+            )
         }
+    }
+}
+
+@Composable
+fun SensorTelemetryStrip(uiState: FocusUiState) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "LIVE SENSORS",
+            color = Accent,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.8.sp
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TelemetryColumn(
+                label = "Orientation",
+                value = uiState.postureText,
+                modifier = Modifier.weight(1f)
+            )
+            VerticalDivider(
+                modifier = Modifier.height(38.dp),
+                color = TextMuted.copy(alpha = 0.16f)
+            )
+            TelemetryColumn(
+                label = "Proximity",
+                value = uiState.proximityText,
+                modifier = Modifier.weight(1f)
+            )
+            VerticalDivider(
+                modifier = Modifier.height(38.dp),
+                color = TextMuted.copy(alpha = 0.16f)
+            )
+            TelemetryColumn(
+                label = "Light",
+                value = uiState.lightText,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TelemetryColumn(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.padding(horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = label,
+            color = TextMuted,
+            fontSize = 10.sp,
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = value,
+            color = TextOffWhite,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            lineHeight = 14.sp,
+            maxLines = 2
+        )
+    }
+}
+
+@Composable
+fun DeveloperDiagnosticsBar(
+    uiState: FocusUiState,
+    onSimFaceDown: () -> Unit,
+    onSimPickup: () -> Unit,
+    onSimFinish: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "DIAGNOSTICS",
+            color = StatusWarnAmber,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            DiagnosticButton(
+                text = "Sim Flat",
+                enabled = uiState.isSmartFocusEnabled,
+                onClick = onSimFaceDown,
+                modifier = Modifier.weight(1f)
+            )
+            DiagnosticButton(
+                text = "Sim Lift",
+                enabled = uiState.isSmartFocusEnabled,
+                onClick = onSimPickup,
+                modifier = Modifier.weight(1f)
+            )
+            DiagnosticButton(
+                text = "Log Session",
+                enabled = uiState.isSmartFocusEnabled,
+                onClick = onSimFinish,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticButton(
+    text: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(40.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = ButtonBackground,
+            contentColor = ButtonText,
+            disabledContainerColor = CardBackground,
+            disabledContentColor = TextMuted
+        )
+    ) {
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
     }
 }
