@@ -1,9 +1,9 @@
 package com.example.ubifocused
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import android.os.SystemClock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,6 +15,8 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 // States that control how the focus timer, sensors, and screen behave.
 enum class FocusStatus {
@@ -48,10 +50,11 @@ data class FocusUiState(
     val sessionHistory: List<SessionLogEntry> = emptyList()
 )
 
-
-// Manages focus session lifecycle states, tracks elapsed focus time using SystemClock,
-// evaluates hardware context snapshots from UbicomSensorEngine, and persists session
-// history in Room via FocusDao.
+/**
+ * Manages focus session lifecycle states, tracks elapsed focus time using SystemClock,
+ * evaluates hardware context snapshots from UbicomSensorEngine, and persists session
+ * history in Room via FocusDao.
+ */
 class FocusViewModel(application: Application) : AndroidViewModel(application) {
 
     private val focusDao = FocusDatabase.getDatabase(application).focusDao()
@@ -300,13 +303,13 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
 
         timerJob = viewModelScope.launch {
             while (isActive) {
-                delay(250L)
+                delay(250.milliseconds)
                 val startMs = focusSegmentStartElapsedMs ?: continue
                 val segmentSeconds = ((SystemClock.elapsedRealtime() - startMs) / 1000L).toInt()
                 val totalElapsed = accumulatedSecondsBeforeResume + segmentSeconds
                 val targetSeconds = _uiState.value.targetMinutes * 60
 
-                if (targetSeconds > 0 && totalElapsed >= targetSeconds &&
+                if (targetSeconds in 1..totalElapsed &&
                     _uiState.value.currentStatus == FocusStatus.FOCUSED
                 ) {
                     _uiState.update {
@@ -321,7 +324,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                     // Stop repeating vibration after 60 seconds in case the phone is left on the desk.
                     alarmSafetyJob?.cancel()
                     alarmSafetyJob = viewModelScope.launch {
-                        delay(60_000L)
+                        delay(60.seconds)
                         onSafetyTimeout()
                     }
                 } else if (totalElapsed != _uiState.value.elapsedSeconds) {

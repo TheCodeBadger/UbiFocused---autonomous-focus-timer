@@ -21,9 +21,10 @@ data class HardwareContextSnapshot(
     val isPickedUp: Boolean
 )
 
-
-// Reads accelerometer, proximity, and ambient light sensors to detect face-down desk
-// placement versus pickup, and plays haptic feedback patterns for session events.
+/**
+ * Reads accelerometer, proximity, and ambient light sensors to detect face-down desk
+ * placement versus pickup, and plays haptic feedback patterns for session events.
+ */
 class UbicomSensorEngine(
     context: Context,
     private val onContextChanged: (HardwareContextSnapshot) -> Unit
@@ -129,28 +130,35 @@ class UbicomSensorEngine(
         }
     }
 
+    private fun vibrateWaveform(timings: LongArray, amplitudes: IntArray, repeat: Int) {
+        val vibrator = getVibrator() ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, repeat))
+        } else {
+            @Suppress("DEPRECATION")
+            vibrator.vibrate(timings, repeat)
+        }
+    }
+
     // Two short pulses when a focus session starts.
     fun triggerFocusStartHaptic() {
-        val vibrator = getVibrator() ?: return
         val timings = longArrayOf(0L, 60L, 90L, 110L)
         val amplitudes = intArrayOf(0, 180, 0, 255)
-        vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
+        vibrateWaveform(timings, amplitudes, -1)
     }
 
     // Three pulses when the phone is lifted before the timer finishes.
     fun triggerInterruptionHaptic() {
-        val vibrator = getVibrator() ?: return
         val timings = longArrayOf(0L, 80L, 60L, 80L, 60L, 140L)
         val amplitudes = intArrayOf(0, 220, 0, 220, 0, 255)
-        vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
+        vibrateWaveform(timings, amplitudes, -1)
     }
 
     // Repeating pulse until picked up or stopped by the safety timeout.
     fun startCompletionAlarmHaptic() {
-        val vibrator = getVibrator() ?: return
         val timings = longArrayOf(400L, 300L)
         val amplitudes = intArrayOf(0, 200)
-        vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, 0))
+        vibrateWaveform(timings, amplitudes, 0)
     }
 
     fun cancelHaptics() {
