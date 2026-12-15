@@ -12,7 +12,7 @@ import android.os.VibratorManager
 import java.util.Locale
 import kotlin.math.abs
 
-// Immutable sensor reading summary sent from UbicomSensorEngine to FocusViewModel.
+// Latest sensor summary sent from UbicomSensorEngine to FocusViewModel.
 data class HardwareContextSnapshot(
     val postureLabel: String,
     val proximityLabel: String,
@@ -21,8 +21,9 @@ data class HardwareContextSnapshot(
     val isPickedUp: Boolean
 )
 
-// Reads accelerometer, proximity, and light sensors to detect desk placement vs. pickup,
-// and exposes haptic vibration helpers called by MainActivity.
+
+// Reads accelerometer, proximity, and ambient light sensors to detect face-down desk
+// placement versus pickup, and plays haptic feedback patterns for session events.
 class UbicomSensorEngine(
     context: Context,
     private val onContextChanged: (HardwareContextSnapshot) -> Unit
@@ -35,24 +36,18 @@ class UbicomSensorEngine(
     private val proximitySensor: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY)
     private val lightSensor: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_LIGHT)
 
-    // Smoothed gravity vector so minor hand movement or desk taps do not cause jitter.
+    // Smooths gravity readings so small bumps or hand movements do not cause false triggers.
     private val gravity = FloatArray(3)
     private var isNearProximity = false
     private var currentLux = 200f
 
-    // Require 4 consecutive matching readings before treating the phone as face-down on a desk.
+    // Wait for 4 matching readings in a row before treating the phone as face-down on a desk.
     private var consecutiveFaceDownReadings = 0
     private val requiredDebounceCount = 4
 
     fun startListening() {
-        accelerometer?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
-        }
-        proximitySensor?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
-        }
-        lightSensor?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
+        listOfNotNull(accelerometer, proximitySensor, lightSensor).forEach { sensor ->
+            sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)
         }
     }
 
@@ -85,8 +80,8 @@ class UbicomSensorEngine(
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
-    // Combines inverted Z gravity (screen facing down) with either proximity or low ambient light
-    // (< 15 lx) so placement still works on phones without a proximity sensor.
+    // Checks for a flat, screen-down orientation plus either proximity or dim light (< 15 lx)
+    // so desk detection still works on devices without a proximity sensor.
     private fun evaluateContext() {
         val x = gravity[0]
         val y = gravity[1]
@@ -134,7 +129,7 @@ class UbicomSensorEngine(
         }
     }
 
-    // Two short pulses when a focus run begins.
+    // Two short pulses when a focus session starts.
     fun triggerFocusStartHaptic() {
         val vibrator = getVibrator() ?: return
         val timings = longArrayOf(0L, 60L, 90L, 110L)
@@ -142,7 +137,7 @@ class UbicomSensorEngine(
         vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
     }
 
-    // Three pulses when the device is picked up before the timer finishes.
+    // Three pulses when the phone is lifted before the timer finishes.
     fun triggerInterruptionHaptic() {
         val vibrator = getVibrator() ?: return
         val timings = longArrayOf(0L, 80L, 60L, 80L, 60L, 140L)
@@ -150,7 +145,7 @@ class UbicomSensorEngine(
         vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
     }
 
-    // Repeating pulse (repeat = 0) when targetMinutes is reached, stopped on pickup or timeout.
+    // Repeating pulse until picked up or stopped by the safety timeout.
     fun startCompletionAlarmHaptic() {
         val vibrator = getVibrator() ?: return
         val timings = longArrayOf(400L, 300L)

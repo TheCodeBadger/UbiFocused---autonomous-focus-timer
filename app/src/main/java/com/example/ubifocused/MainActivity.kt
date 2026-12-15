@@ -29,16 +29,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ubifocused.ui.theme.Accent
-import com.example.ubifocused.ui.theme.Background
-import com.example.ubifocused.ui.theme.TextMuted
-import com.example.ubifocused.ui.theme.TextOffWhite
+import com.example.ubifocused.ui.theme.*
 import kotlinx.coroutines.launch
+import com.example.ubifocused.ui.theme.UbiFocusedTheme
 
-// Activity entry point that wires three pieces together:
-// 1. FocusViewModel (holds session/timer state and talks to Room)
-// 2. UbicomSensorEngine (reads physical sensors and plays vibration patterns)
-// 3. UbiFocusedAppShell (renders the top bar, tabs, and swipeable pager)
+
+// Activity entry point that connects FocusViewModel, UbicomSensorEngine,
+// and UbiFocusedAppShell to drive session state, haptics, and navigation.
 class MainActivity : ComponentActivity() {
 
     private val viewModel: FocusViewModel by viewModels()
@@ -64,39 +61,41 @@ class MainActivity : ComponentActivity() {
         setContent {
             val uiState by viewModel.uiState.collectAsState()
 
-            UbiFocusedAppShell(
-                uiState = uiState,
-                onSmartFocusChanged = { enabled ->
-                    viewModel.setSmartFocusEnabled(
-                        enabled = enabled,
-                        onCancelHaptics = { sensorEngine.cancelHaptics() }
-                    )
-                },
-                onTargetMinutesSelected = { mins ->
-                    viewModel.setTargetMinutes(mins)
-                },
-                onSimFaceDown = {
-                    val started = viewModel.simulateFaceDown(
-                        onTargetReached = { sensorEngine.startCompletionAlarmHaptic() },
-                        onSafetyTimeout = { sensorEngine.cancelHaptics() }
-                    )
-                    if (started) sensorEngine.triggerFocusStartHaptic()
-                },
-                onSimPickup = {
-                    val interrupted = viewModel.simulatePickup(
-                        onCancelHaptics = { sensorEngine.cancelHaptics() }
-                    )
-                    if (interrupted) sensorEngine.triggerInterruptionHaptic()
-                },
-                onSimFinish = {
-                    viewModel.completeAndLogSession(
-                        onCancelHaptics = { sensorEngine.cancelHaptics() }
-                    )
-                },
-                onClearHistory = {
-                    viewModel.clearHistory()
-                }
-            )
+            UbiFocusedTheme {
+                UbiFocusedAppShell(
+                    uiState = uiState,
+                    onSmartFocusChanged = { enabled ->
+                        viewModel.setSmartFocusEnabled(
+                            enabled = enabled,
+                            onCancelHaptics = { sensorEngine.cancelHaptics() }
+                        )
+                    },
+                    onTargetMinutesSelected = { mins ->
+                        viewModel.setTargetMinutes(mins)
+                    },
+                    onSimFaceDown = {
+                        val started = viewModel.simulateFaceDown(
+                            onTargetReached = { sensorEngine.startCompletionAlarmHaptic() },
+                            onSafetyTimeout = { sensorEngine.cancelHaptics() }
+                        )
+                        if (started) sensorEngine.triggerFocusStartHaptic()
+                    },
+                    onSimPickup = {
+                        val interrupted = viewModel.simulatePickup(
+                            onCancelHaptics = { sensorEngine.cancelHaptics() }
+                        )
+                        if (interrupted) sensorEngine.triggerInterruptionHaptic()
+                    },
+                    onSimFinish = {
+                        viewModel.completeAndLogSession(
+                            onCancelHaptics = { sensorEngine.cancelHaptics() }
+                        )
+                    },
+                    onClearHistory = {
+                        viewModel.clearHistory()
+                    }
+                )
+            }
         }
     }
 
@@ -128,7 +127,7 @@ fun UbiFocusedAppShell(
     val pagerState = rememberPagerState(pageCount = { 2 })
     val coroutineScope = rememberCoroutineScope()
     val tabs = listOf("Live Focus", "History (${uiState.sessionHistory.size})")
-    val activeScreenLabel = if (pagerState.currentPage == 0) "SCREEN: LIVE FOCUS" else "SCREEN: HISTORY"
+
 
     Scaffold(
         containerColor = Background,
@@ -153,15 +152,10 @@ fun UbiFocusedAppShell(
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold
                         )
-                        Text(
-                            text = activeScreenLabel,
-                            color = Accent,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+
                     }
                     Text(
-                        text = "CONTEXT COMPANION",
+                        text = "FOCUS TIMER",
                         color = TextMuted,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold

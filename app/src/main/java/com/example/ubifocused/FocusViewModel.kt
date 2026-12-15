@@ -3,6 +3,7 @@ package com.example.ubifocused
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import android.os.SystemClock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,16 +16,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// Lifecycle states driving how DashboardScreen and sensor events behave.
+// States that control how the focus timer, sensors, and screen behave.
 enum class FocusStatus {
     INACTIVE,       // Smart Focus switch is off
-    READY,          // Smart Focus is on; waiting for the device to be placed face-down
-    FOCUSED,        // Device is face-down on a surface and the timer is running
-    INTERRUPTED,    // Device was lifted before reaching targetMinutes; timer paused
-    GOAL_REACHED    // Target duration hit; repeating alarm runs until pickup or safety timeout
+    READY,          // Smart Focus is on and waiting for the phone to be placed face-down
+    FOCUSED,        // Phone is face-down on a surface and the timer is counting up
+    INTERRUPTED,    // Phone was picked up before the target; timer is paused
+    GOAL_REACHED    // Target reached; repeating vibration runs until pickup or safety timeout
 }
 
-// UI-facing session row mapped from FocusSessionEntity for HistoryScreen.
+// Session item shown on the History screen.
 data class SessionLogEntry(
     val id: Long,
     val timestamp: String,
@@ -34,11 +35,11 @@ data class SessionLogEntry(
     val triggerSummary: String
 )
 
-// Reactive state observed by MainActivity and passed down to DashboardScreen and HistoryScreen.
+// All UI state observed by the screens.
 data class FocusUiState(
     val isSmartFocusEnabled: Boolean = false,
     val currentStatus: FocusStatus = FocusStatus.INACTIVE,
-    val targetMinutes: Int = 25, // 0 means open-ended stopwatch mode
+    val targetMinutes: Int = 25, // 0 means open-ended session with no set goal
     val postureText: String = "In Hand\n(Active)",
     val proximityText: String = "Uncovered\n(Open)",
     val lightText: String = "240 lx",
@@ -47,8 +48,10 @@ data class FocusUiState(
     val sessionHistory: List<SessionLogEntry> = emptyList()
 )
 
-// Holds active focus session state, runs the 1-second timer coroutine, evaluates
-// HardwareContextSnapshot updates from UbicomSensorEngine, and reads/writes via FocusDao.
+
+// Manages focus session lifecycle states, tracks elapsed focus time using SystemClock,
+// evaluates hardware context snapshots from UbicomSensorEngine, and persists session
+// history in Room via FocusDao.
 class FocusViewModel(application: Application) : AndroidViewModel(application) {
 
     private val focusDao = FocusDatabase.getDatabase(application).focusDao()
@@ -57,10 +60,11 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<FocusUiState> = _uiState.asStateFlow()
 
     private var timerJob: Job? = null
+    private var accumulatedSecondsBeforeResume: Int = 0
     private var alarmSafetyJob: Job? = null
+    private var focusSegmentStartElapsedMs: Long? = null
 
-    // When true, real sensor snapshots are ignored so manual diagnostic buttons stay predictable
-    // until Smart Focus is toggled off/on or a session is logged.
+    // Ignores live sensor updates while testing with diagnostic buttons so manual states stay predictable.
     private var isSimulationOverride: Boolean = false
 
     init {
@@ -104,7 +108,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Returns true when a new focus run starts so MainActivity can play the start haptic.
+    // Returns true when a new focus session starts so MainActivity can play the start vibration.
     fun simulateFaceDown(onTargetReached: () -> Unit, onSafetyTimeout: () -> Unit): Boolean {
         val current = _uiState.value
         if (!current.isSmartFocusEnabled || current.currentStatus == FocusStatus.FOCUSED) return false
@@ -122,18 +126,15 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
-    // Returns true only when lifting the phone interrupts an active FOCUSED session.
-    // Lifting after GOAL_REACHED finishes and logs the session instead.
+    // Returns true only when lifting the phone interrupts an active focus session.
+    // Lifting after reaching the goal logs the finished session and returns to READY instead.
     fun simulatePickup(onCancelHaptics: () -> Unit): Boolean {
         val current = _uiState.value
         if (!current.isSmartFocusEnabled) return false
 
         if (current.currentStatus == FocusStatus.GOAL_REACHED) {
-            onCancelHaptics()
-            saveSessionToDatabase(completionReason = "Goal Completed (${current.targetMinutes}m)")
-            resetSessionState(
-                nextStatus = FocusStatus.READY,
-                isSmartFocusEnabled = true,
+            finishGoalReachedSession(
+                onCancelHaptics = onCancelHaptics,
                 postureText = "In Hand\n(Simulated)",
                 proximityText = "Uncovered\n(Open)",
                 lightText = "210 lx"
@@ -157,8 +158,8 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
-    // Processes live sensor snapshots from UbicomSensorEngine.
-    // Haptic return codes: 0 = none, 1 = focus started, 2 = interrupted, 3 = cancel completion alarm.
+    // Handles live sensor updates from UbicomSensorEngine.
+    // Vibration codes: 0 = none, 1 = focus started, 2 = interrupted, 3 = stop completion vibration.
     fun onHardwareContextUpdated(
         snapshot: HardwareContextSnapshot,
         onTargetReached: () -> Unit,
@@ -178,11 +179,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         if (!current.isSmartFocusEnabled) return 0
 
         if (snapshot.isPickedUp && current.currentStatus == FocusStatus.GOAL_REACHED) {
-            saveSessionToDatabase(completionReason = "Goal Completed (${current.targetMinutes}m)")
-            resetSessionState(
-                nextStatus = FocusStatus.READY,
-                isSmartFocusEnabled = true
-            )
+            finishGoalReachedSession(onCancelHaptics = null)
             return 3
         }
 
@@ -227,6 +224,24 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun finishGoalReachedSession(
+        onCancelHaptics: (() -> Unit)?,
+        postureText: String? = null,
+        proximityText: String? = null,
+        lightText: String? = null
+    ) {
+        onCancelHaptics?.invoke()
+        val targetMins = _uiState.value.targetMinutes
+        saveSessionToDatabase(completionReason = "Goal Completed (${targetMins}m)")
+        resetSessionState(
+            nextStatus = FocusStatus.READY,
+            isSmartFocusEnabled = true,
+            postureText = postureText,
+            proximityText = proximityText,
+            lightText = lightText
+        )
+    }
+
     private fun resetSessionState(
         nextStatus: FocusStatus,
         isSmartFocusEnabled: Boolean,
@@ -238,6 +253,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         alarmSafetyJob?.cancel()
         alarmSafetyJob = null
         isSimulationOverride = false
+        accumulatedSecondsBeforeResume = 0
 
         _uiState.update { current ->
             current.copy(
@@ -279,32 +295,37 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun startTimer(onTargetReached: () -> Unit, onSafetyTimeout: () -> Unit) {
         timerJob?.cancel()
+        accumulatedSecondsBeforeResume = _uiState.value.elapsedSeconds
+        focusSegmentStartElapsedMs = SystemClock.elapsedRealtime()
+
         timerJob = viewModelScope.launch {
             while (isActive) {
-                delay(1000L)
-                val nextSeconds = _uiState.value.elapsedSeconds + 1
+                delay(250L)
+                val startMs = focusSegmentStartElapsedMs ?: continue
+                val segmentSeconds = ((SystemClock.elapsedRealtime() - startMs) / 1000L).toInt()
+                val totalElapsed = accumulatedSecondsBeforeResume + segmentSeconds
                 val targetSeconds = _uiState.value.targetMinutes * 60
 
-                if (targetSeconds > 0 && nextSeconds >= targetSeconds &&
+                if (targetSeconds > 0 && totalElapsed >= targetSeconds &&
                     _uiState.value.currentStatus == FocusStatus.FOCUSED
                 ) {
                     _uiState.update {
                         it.copy(
-                            elapsedSeconds = nextSeconds,
+                            elapsedSeconds = targetSeconds,
                             currentStatus = FocusStatus.GOAL_REACHED
                         )
                     }
                     stopTimer()
                     onTargetReached()
 
-                    // Cap repeating alarm vibration at 60s in case the phone is left unattended.
+                    // Stop repeating vibration after 60 seconds in case the phone is left on the desk.
                     alarmSafetyJob?.cancel()
                     alarmSafetyJob = viewModelScope.launch {
                         delay(60_000L)
                         onSafetyTimeout()
                     }
-                } else {
-                    _uiState.update { it.copy(elapsedSeconds = nextSeconds) }
+                } else if (totalElapsed != _uiState.value.elapsedSeconds) {
+                    _uiState.update { it.copy(elapsedSeconds = totalElapsed) }
                 }
             }
         }
@@ -313,5 +334,6 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     private fun stopTimer() {
         timerJob?.cancel()
         timerJob = null
+        focusSegmentStartElapsedMs = null
     }
 }
