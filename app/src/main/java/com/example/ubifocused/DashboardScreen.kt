@@ -50,10 +50,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.OutlinedButton
 import com.example.ubifocused.ui.theme.*
 import java.util.Locale
 
-// Primary focus screen (page 0 in MainActivity's HorizontalPager).
+// Main focus screen (page 0 in MainActivity's swipeable pager).
 @Composable
 fun DashboardScreen(
     uiState: FocusUiState,
@@ -66,7 +68,7 @@ fun DashboardScreen(
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    // Triple-tapping the timer dial within 1.5s reveals or hides the developer tools bar.
+    // Tapping the timer dial 3 times within 1.5 seconds shows or hides the test controls.
     var developerMenuUnlocked by remember { mutableStateOf(false) }
     var tapCount by remember { mutableIntStateOf(0) }
     var lastTapTime by remember { mutableLongStateOf(0L) }
@@ -121,6 +123,9 @@ fun DashboardScreen(
                         onToggleChanged = onSmartFocusChanged,
                         onTargetSelected = onTargetMinutesSelected
                     )
+                    if (uiState.elapsedSeconds > 0) {
+                        FinishSessionButton(onClick = onSimFinish)
+                    }
                     HorizontalDivider(color = TextMuted.copy(alpha = 0.16f))
                     SensorTelemetryStrip(uiState = uiState)
                 }
@@ -164,6 +169,9 @@ fun DashboardScreen(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (uiState.elapsedSeconds > 0) {
+                    FinishSessionButton(onClick = onSimFinish)
+                }
                 HorizontalDivider(color = TextMuted.copy(alpha = 0.16f))
                 SensorTelemetryStrip(uiState = uiState)
                 DiagnosticsSection(
@@ -220,7 +228,11 @@ fun SmartFocusBar(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = if (isEnabled) "Turn off to finish & log session" else "Face-down desk detection & haptics",
+                    text = if (isEnabled) {
+                        "Place face-down to start • Toggle off or tap Finish to log"
+                    } else {
+                        "Face-down desk detection & vibration"
+                    },
                     color = TextMuted,
                     fontSize = 11.sp
                 )
@@ -269,10 +281,10 @@ fun SmartFocusBar(
     }
 }
 
-// Circular timer dial:
-// - READY: full ring breathes softly in green to show the app is armed and waiting for desk placement.
-// - FOCUSED: progress arc fills toward targetMinutes (or stays full in Open mode).
-// - INTERRUPTED: full ring breathes in amber until placed back face-down.
+// Timer ring display:
+// - READY: full ring pulses softly in green while waiting for the phone to be placed face-down.
+// - FOCUSED: progress arc fills toward the chosen target (or stays full in Open mode).
+// - INTERRUPTED: full ring pulses in amber until placed back face-down.
 @Composable
 fun CircularTimerDial(
     uiState: FocusUiState,
@@ -282,12 +294,12 @@ fun CircularTimerDial(
     val (statusLabel, hintText, activeColor) = when (uiState.currentStatus) {
         FocusStatus.INACTIVE -> Triple(
             "UNFOCUSED",
-            "Enable Smart Focus & place face-down",
+            "Turn on Smart Focus & place face-down",
             TextMuted
         )
         FocusStatus.READY -> Triple(
             "READY",
-            "Armed • Place phone face-down on desk",
+            "Active • Place phone face-down on desk",
             StatusActiveGreen
         )
         FocusStatus.FOCUSED -> Triple(
@@ -302,7 +314,7 @@ fun CircularTimerDial(
         )
         FocusStatus.GOAL_REACHED -> Triple(
             "GOAL REACHED",
-            "Lift device to stop haptics & log",
+            "Pick up phone to stop vibration & save",
             Accent
         )
     }
@@ -322,23 +334,17 @@ fun CircularTimerDial(
     )
 
     val targetSeconds = uiState.targetMinutes * 60
+    val ratioSweep = if (targetSeconds > 0) {
+        (uiState.elapsedSeconds.toFloat() / targetSeconds.toFloat()).coerceIn(0f, 1f) * 360f
+    } else {
+        0f
+    }
+
     val progressSweepTarget = when (uiState.currentStatus) {
         FocusStatus.READY, FocusStatus.INTERRUPTED -> 0f
         FocusStatus.GOAL_REACHED -> 360f
-        FocusStatus.FOCUSED -> {
-            if (targetSeconds > 0) {
-                ((uiState.elapsedSeconds.toFloat() / targetSeconds.toFloat()).coerceIn(0f, 1f)) * 360f
-            } else {
-                360f
-            }
-        }
-        FocusStatus.INACTIVE -> {
-            if (targetSeconds > 0) {
-                ((uiState.elapsedSeconds.toFloat() / targetSeconds.toFloat()).coerceIn(0f, 1f)) * 360f
-            } else {
-                0f
-            }
-        }
+        FocusStatus.FOCUSED -> if (targetSeconds > 0) ratioSweep else 360f
+        FocusStatus.INACTIVE -> ratioSweep
     }
 
     val animatedSweep by animateFloatAsState(
@@ -368,8 +374,8 @@ fun CircularTimerDial(
                 radius = (size.minDimension - strokeWidth) / 2f
             )
 
-            // Base ring track: pulses across the full circle when READY or INTERRUPTED,
-            // otherwise stays a quiet neutral track behind the progress arc.
+            // Outer ring pulses across the whole circle when READY or INTERRUPTED,
+            // and otherwise acts as a faint background track.
             val baseTrackColor = if (isPulsingFullRing) {
                 activeColor.copy(alpha = pulseAlpha)
             } else {
@@ -386,7 +392,7 @@ fun CircularTimerDial(
                 style = Stroke(width = strokeWidth)
             )
 
-            // Foreground progress arc fills clockwise from 12 o'clock while focusing.
+            // Progress arc moves clockwise from the top while focusing.
             if (!isPulsingFullRing && animatedSweep > 0f) {
                 drawArc(
                     color = activeColor,
@@ -571,6 +577,27 @@ private fun DiagnosticButton(
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun FinishSessionButton(onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(40.dp),
+        border = BorderStroke(1.dp, Accent.copy(alpha = 0.65f)),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = CardBackground,
+            contentColor = Accent
+        )
+    ) {
+        Text(
+            text = "Finish & Log Session",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold
         )
     }
 }

@@ -5,9 +5,9 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 
-/**
- * Singleton Room database holding UbiFocused session history.
- */
+
+// Singleton Room database holding UbiFocused session history.
+
 @Database(entities = [FocusSessionEntity::class], version = 1, exportSchema = false)
 abstract class FocusDatabase : RoomDatabase() {
 
